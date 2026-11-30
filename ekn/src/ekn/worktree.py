@@ -44,8 +44,12 @@ async def prepare(entry: str | os.PathLike[str], *, refuse: bool) -> None:
     root = Path(repo.workdir)
     jj = shutil.which("jj")
     if (root / ".jj").is_dir() and jj is not None:
+        # Unsigned: the snapshot only feeds the git index, and jj signs the
+        # commit again when it is described or committed. With
+        # `signing.behavior = "own"` and GPG, a snapshot with no terminal
+        # waits on pinentry and fails once the agent's cache expires.
         # Captured: it says "Snapshot complete." on success, which is noise.
-        await anyio.run_process([jj, "util", "snapshot"], cwd=root, check=True)
+        await anyio.run_process([jj, "--config", "signing.behavior=drop", "util", "snapshot"], cwd=root, check=True)
         repo = pygit2.Repository(git_dir)
     if refuse and (new := untracked(repo)):
         raise UntrackedFilesError(

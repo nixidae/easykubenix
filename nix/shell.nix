@@ -9,6 +9,7 @@
   nixfmt,
   sops,
   age,
+  jujutsu,
   # This repository's own venv -- see `eknDevEnv` in ../default.nix. One
   # environment holding `ekn`'s whole dependency closure (huggorm, kr8s,
   # argcomplete, pygit2, pydantic, structlog, rich, pyyaml, anyio) together
@@ -57,6 +58,9 @@ mkShell {
     # the tests that exercise it need one on PATH.
     sops
     age
+    # ../ekn/src/ekn/worktree.py runs `jj util snapshot`; its test drives a
+    # real colocated repository.
+    jujutsu
     vivarium
   ];
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import anyio
 import pygit2
 import pytest
 
@@ -62,7 +63,38 @@ async def test_a_colocated_repository_is_snapshotted_first(tmp_path: Path, monke
     (root / ".jj").mkdir()
     record = fake_jj(tmp_path / "bin", monkeypatch)
     await worktree.prepare(root / "tracked.nix", refuse=True)
-    assert record.read_text().split() == [str(root), "util", "snapshot"]
+    assert record.read_text().split() == [str(root), "--config", "signing.behavior=drop", "util", "snapshot"]
+
+
+SIGNING_FAILS = """
+[user]
+name = "Test"
+email = "test@example.com"
+[signing]
+behavior = "own"
+backend = "gpg"
+key = "unused"
+[signing.backends.gpg]
+program = "false"
+"""
+
+
+async def test_a_snapshot_needs_no_signature(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real colocated repository whose every signature fails, as GPG's
+    does when its agent cannot ask for a passphrase: the new file still
+    reaches the index."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    plain = tmp_path / "plain.toml"
+    plain.write_text('[user]\nname = "Test"\nemail = "test@example.com"\n')
+    monkeypatch.setenv("JJ_CONFIG", str(plain))
+    await anyio.run_process(["jj", "git", "init", "--colocate", str(root)])
+    signing = tmp_path / "signing.toml"
+    signing.write_text(SIGNING_FAILS)
+    monkeypatch.setenv("JJ_CONFIG", str(signing))
+    (root / "new.nix").write_text("{ }\n")
+    await worktree.prepare(root, refuse=True)
+    assert "new.nix" in pygit2.Repository(str(root)).index
 
 
 async def test_a_file_the_snapshot_left_out_still_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
