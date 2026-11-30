@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import kr8s.asyncio
 import pytest
+from huggorm_generated import _runtime
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -79,6 +80,16 @@ def test_a_provider_already_installed_keeps_the_spans(spans: InMemorySpanExporte
         pass
     assert list(_finished(spans)) == ["stage"]
     assert other.get_finished_spans() == ()
+
+
+def test_a_daemon_operation_carries_the_current_span(spans: InMemorySpanExporter) -> None:
+    # What huggorm asks as each call starts. `huggorm/tests/test_traceparent.py` proves it reaches the daemon.
+    source = _runtime._TRACEPARENT  # noqa: SLF001
+    assert source is not None
+    with timed_stage("build"):
+        current = trace.get_current_span().get_span_context()
+        assert source() == f"00-{current.trace_id:032x}-{current.span_id:016x}-{current.trace_flags:02x}"
+    assert source() == ""
 
 
 class StopError(Exception):
