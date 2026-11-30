@@ -1142,6 +1142,31 @@ class TestTheExitCode:
         assert done.returncode == 0, done.stdout + done.stderr
 
 
+def test_a_command_runs_with_a_store_pool_as_wide_as_the_walk() -> None:
+    """huggorm's default 4 threads capped the 16-way store-path walk at 4 queries."""
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from ekn import cli, storecheck\n"
+            "from huggorm_generated import _runtime\n"
+            "class Probe:\n"
+            "    async def run(self):\n"
+            "        assert _runtime._POOL_SIZE == storecheck.DEFAULT_JOBS, _runtime._POOL_SIZE\n"
+            "cli.dispatch = lambda parser, args: Probe()\n"
+            "sys.argv = ['ekn', 'deploy']\n"
+            "cli.main()\n",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=PROJECT_ROOT,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 class TestTheSweepUnderAssumeUnchanged:
     """`--assume-unchanged` is two questions, and the sweep is the half this
     command owns: without it nothing is skippable, and with it a skip needs
