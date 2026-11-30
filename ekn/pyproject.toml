@@ -44,6 +44,11 @@ dependencies = [
   "structlog",
   "rich",
   "pydantic-core",
+  # Spans for each stage (`ekn.tracing`). The SDK and the exporter load only
+  # when an OTLP endpoint is set.
+  "opentelemetry-api",
+  "opentelemetry-sdk",
+  "opentelemetry-exporter-otlp-proto-http",
 ]
 
 # `EKN_PROFILE=pyinstrument` only. Optional because a release `ekn` should not

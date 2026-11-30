@@ -139,6 +139,12 @@ class Value:
         """
         return await (await self.value()).realise_string()
 
+    async def coerce_to_string(self) -> str:
+        """The value as a string, as `nix eval --raw` prints it, with nothing
+        built: a derivation is its `outPath`, after each `.drv` it needs is
+        written."""
+        return await (await self.value()).coerce_to_string()
+
     async def auto_call(self) -> Value:
         """Apply with no arguments, as Nix's `autoCallFunction` does."""
         return Value(self.state, await auto_call(self.state, await self.value()))

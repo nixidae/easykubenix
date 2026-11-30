@@ -141,20 +141,21 @@ async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` 
     contain, and an object that failed to apply is indistinguishable from one
     the configuration dropped if you only look at the cluster.
     """
-    report, desired = await converge_direct(
-        objects,
-        api=api,
-        environment=cfg.environment,
-        resource_priority=cfg.resource_priority,
-        field_manager=group.field_manager,
-        concurrency=options.concurrency,
-        settle_seconds=options.settle_seconds,
-        wait_seconds=options.wait_seconds,
-        ready_seconds=ready_seconds,
-        allow_recreate=options.allow_recreate,
-        unit_managers=unit_managers,
-        cache=cache,
-    )
+    with timed_stage("kubeapply: converge", objects=len(objects)):
+        report, desired = await converge_direct(
+            objects,
+            api=api,
+            environment=cfg.environment,
+            resource_priority=cfg.resource_priority,
+            field_manager=group.field_manager,
+            concurrency=options.concurrency,
+            settle_seconds=options.settle_seconds,
+            wait_seconds=options.wait_seconds,
+            ready_seconds=ready_seconds,
+            allow_recreate=options.allow_recreate,
+            unit_managers=unit_managers,
+            cache=cache,
+        )
     report_failures(report)
     if not report.ok:
         scope = "instance" if group.unit is None else f"unit {group.unit}"
@@ -163,17 +164,18 @@ async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` 
             + (". Nothing was pruned: a failed apply and a removed object look the same to a prune." if prune else "")
         )
     if prune:
-        await prune_generation(
-            api,
-            desired=desired,
-            environment=cfg.environment,
-            unit=group.unit,
-            hand_applied=cfg.spared_units,
-            declared_units=cfg.declared_units,
-            prune_kinds=cfg.api_mappings,
-            protect=protect,
-            delivery_managers={*DELIVERY_MANAGERS, group.field_manager},
-        )
+        with timed_stage("kubeapply: prune"):
+            await prune_generation(
+                api,
+                desired=desired,
+                environment=cfg.environment,
+                unit=group.unit,
+                hand_applied=cfg.spared_units,
+                declared_units=cfg.declared_units,
+                prune_kinds=cfg.api_mappings,
+                protect=protect,
+                delivery_managers={*DELIVERY_MANAGERS, group.field_manager},
+            )
 
 
 @contextlib.asynccontextmanager
@@ -273,9 +275,10 @@ async def apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn k
 
     prepared: list[tuple[ApplyGroup, seeds.SeedPlan]] = []
     try:
-        for group in cfg.groups:
-            decrypted = [await maybe_decrypt(obj) for obj in group.objects]
-            prepared.append((group, await seeds.resolve(decrypted, api=api)))
+        with timed_stage("kubeapply: decrypt and resolve seeds"):
+            for group in cfg.groups:
+                decrypted = [await maybe_decrypt(obj) for obj in group.objects]
+                prepared.append((group, await seeds.resolve(decrypted, api=api)))
     except seeds.MissingVariablesError as exc:
         raise KubeApplyError(str(exc)) from exc
     for _group, plan in prepared:
@@ -294,27 +297,30 @@ async def apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn k
     # damage.
     if cfg.assert_cached:
         sending = [spec for _group, plan in prepared for spec in plan.objects if object_key(spec) not in held]
+        paths = storecheck.store_paths_in(sending)
         try:
-            await storecheck.assert_fetchable(
-                storecheck.store_paths_in(sending),
-                substituters=cfg.assert_cached,
-                trusted_keys=cfg.assert_cached_keys,
-                resign=storecheck.resend_unsigned,
-            )
+            with timed_stage("kubeapply: assert every store path is fetchable", paths=len(paths)):
+                await storecheck.assert_fetchable(
+                    paths,
+                    substituters=cfg.assert_cached,
+                    trusted_keys=cfg.assert_cached_keys,
+                    resign=storecheck.resend_unsigned,
+                )
         except (storecheck.StorePathsUnavailableError, storecheck.NoSubstitutersError) as exc:
             raise KubeApplyError(str(exc)) from exc
 
-    cache = await open_apply_cache(
-        api,
-        environment=cfg.environment,
-        kinds=_kinds_of(prepared),
-        # The fence already read it. `None` here is a caller that has none --
-        # no fenced command -- and `open_cache` reads it itself.
-        cluster=cluster,
-        assume_unchanged=assume_unchanged,
-        never_record=_uncacheable(cfg),
-        engine_managers=_engine_managers(cfg),
-    )
+    with timed_stage("kubeapply: open the apply cache"):
+        cache = await open_apply_cache(
+            api,
+            environment=cfg.environment,
+            kinds=_kinds_of(prepared),
+            # The fence already read it. `None` here is a caller that has none --
+            # no fenced command -- and `open_cache` reads it itself.
+            cluster=cluster,
+            assume_unchanged=assume_unchanged,
+            never_record=_uncacheable(cfg),
+            engine_managers=_engine_managers(cfg),
+        )
     try:
         await _apply_prepared(
             prepared,
@@ -476,52 +482,54 @@ async def _apply_prepared(  # noqa: PLR0913 -- the state `apply_groups` built, h
     the whole loop, rather than per group.
     """
     for group, plan in prepared:
-        # Both halves, and neither is safe alone. Applying a paused workload
-        # re-applies its replica count and wakes the engine mid-apply;
-        # skipping it without protecting it makes it absent from the desired
-        # set, which a prune answers with a delete. See
-        # `enginepause.without_pause_targets`.
-        objects = [spec for spec in plan.objects if object_key(spec) not in held]
-        protected = plan.protected | held
-        if converge is not None and converge.enabled:
-            await _converge_group(
-                group,
+        unit = group.unit or ""
+        with timed_stage(f"kubeapply: apply {unit or 'the instance'}", unit=unit, objects=len(plan.objects)):
+            # Both halves, and neither is safe alone. Applying a paused workload
+            # re-applies its replica count and wakes the engine mid-apply;
+            # skipping it without protecting it makes it absent from the desired
+            # set, which a prune answers with a delete. See
+            # `enginepause.without_pause_targets`.
+            objects = [spec for spec in plan.objects if object_key(spec) not in held]
+            protected = plan.protected | held
+            if converge is not None and converge.enabled:
+                await _converge_group(
+                    group,
+                    objects,
+                    api=api,
+                    cfg=cfg,
+                    options=converge,
+                    prune=prune and group.prunable,
+                    protect=protected,
+                    unit_managers=unit_managers,
+                    cache=cache,
+                    ready_seconds=ready_seconds,
+                )
+                continue
+            await apply_and_prune(
                 objects,
                 api=api,
-                cfg=cfg,
-                options=converge,
+                environment=cfg.environment,
+                unit=group.unit,
+                field_manager=group.field_manager,
+                resource_priority=cfg.resource_priority,
+                hand_applied=cfg.spared_units,
+                declared_units=cfg.declared_units,
+                # Every kind the configuration knows, so a prune finds the objects
+                # of a component removed from it. Without this the scan covers
+                # only kinds this apply still touches, which is precisely the set
+                # a removal empties.
+                prune_kinds=cfg.api_mappings,
+                # A dependency's objects are applied, not pruned: a `--prune`
+                # that deletes in a scope nobody asked about is a surprise. See
+                # `ApplyGroup.prunable`.
                 prune=prune and group.prunable,
+                # A seed whose variable is unset is not ours to delete, and nor is
+                # a workload this run has scaled to zero. See `SeedPlan.protected`
+                # and `enginepause`.
                 protect=protected,
-                unit_managers=unit_managers,
                 cache=cache,
                 ready_seconds=ready_seconds,
             )
-            continue
-        await apply_and_prune(
-            objects,
-            api=api,
-            environment=cfg.environment,
-            unit=group.unit,
-            field_manager=group.field_manager,
-            resource_priority=cfg.resource_priority,
-            hand_applied=cfg.spared_units,
-            declared_units=cfg.declared_units,
-            # Every kind the configuration knows, so a prune finds the objects
-            # of a component removed from it. Without this the scan covers
-            # only kinds this apply still touches, which is precisely the set
-            # a removal empties.
-            prune_kinds=cfg.api_mappings,
-            # A dependency's objects are applied, not pruned: a `--prune`
-            # that deletes in a scope nobody asked about is a surprise. See
-            # `ApplyGroup.prunable`.
-            prune=prune and group.prunable,
-            # A seed whose variable is unset is not ours to delete, and nor is
-            # a workload this run has scaled to zero. See `SeedPlan.protected`
-            # and `enginepause`.
-            protect=protected,
-            cache=cache,
-            ready_seconds=ready_seconds,
-        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -564,11 +572,13 @@ async def kubeapply(
     API server refused.
     """
     options = options or Options()
-    with package_placeholder_evaluation(enabled=False):
+    targets = ",".join(options.targets)
+    with package_placeholder_evaluation(enabled=False), timed_stage("kubeapply", targets=targets):
         try:
-            cfg = await evaluate_kubeapply_config(
-                instance, options.targets, cache=options.cache_push, exclude=options.exclude
-            )
+            with timed_stage("kubeapply: evaluate"):
+                cfg = await evaluate_kubeapply_config(
+                    instance, options.targets, cache=options.cache_push, exclude=options.exclude
+                )
         except ValidationError as exc:
             msg = f"invalid kubeapply config: {exc}"
             raise KubeApplyError(msg) from exc
@@ -580,14 +590,15 @@ async def kubeapply(
             # Before the push and the fence: it needs no cluster, so a unit
             # that would fail inside the cluster stops the apply before
             # anything is touched.
-            await _check_shipped_tofu_units(instance, cfg.objects)
+            with timed_stage("kubeapply: check the shipped tofu units"):
+                await _check_shipped_tofu_units(instance, cfg.objects)
 
         # Before the push, not only before the apply. The hook exists for a
         # path `ekn.cacheTo` cannot place, so it has to be able to repair
         # what the push depends on. Issue #5.
         await run_pre_apply(
             cfg,
-            target=",".join(options.targets) or None,
+            target=targets or None,
             cache_push=options.cache_push,
             cache_allow_failure=options.cache_allow_failure,
         )
@@ -608,12 +619,14 @@ async def kubeapply(
             # Secret, and above `hold_the_engine`, which scales workloads
             # down. Both write before a single manifest is applied, so a
             # fence below them is a fence after the damage.
-            cluster = await clusterfence.require(
-                api, cfg.cluster_uid, environment=cfg.environment, override=options.unidentified_cluster
-            )
+            with timed_stage("kubeapply: check the cluster"):
+                cluster = await clusterfence.require(
+                    api, cfg.cluster_uid, environment=cfg.environment, override=options.unidentified_cluster
+                )
             # Below the fence, which picks the cache, and above the first write.
             if not options.skip_schema_check:
-                await schemagate.check_schemas_live(api, cluster or "unidentified", cfg.objects)
+                with timed_stage("kubeapply: check the schemas against the cluster"):
+                    await schemagate.check_schemas_live(api, cluster or "unidentified", cfg.objects)
             if cfg.sops_age_identities:
                 await ensure_age_identities(cfg.sops_age_identities, api=api)
             held = await hold_the_engine(cfg, api=api, stack=stack) if options.pause_engine else set()

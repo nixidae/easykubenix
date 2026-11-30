@@ -22,7 +22,7 @@ from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import TypeAdapter, ValidationError
 
-from ekn import cachepush, clusterfence, fastcache, kubeapply, schemagate, seeds, storecheck, worktree
+from ekn import cachepush, clusterfence, fastcache, kubeapply, schemagate, seeds, storecheck, tracing, worktree
 from ekn._cli import Command, build_parser, complete, dispatch, opt, pos
 from ekn.clusterdiff import cluster_diff
 from ekn.engine import (
@@ -1920,7 +1920,8 @@ def main() -> None:
     # `backend="asyncio"`, named rather than left to the default: `kr8s` and
     # `pygit2` both bring an asyncio-only dependency, so trio is not a choice
     # this program has, and saying so here stops a default change moving it.
-    anyio.run(_run_profiled, command, backend="asyncio")
+    with tracing.exporting("ekn"):
+        anyio.run(_run_profiled, command, backend="asyncio")
 
 
 async def _run_profiled(command: Command) -> None:
@@ -1947,7 +1948,11 @@ async def _run_profiled(command: Command) -> None:
         except worktree.UntrackedFilesError as exc:
             _log.error(str(exc))
             raise SystemExit(1) from exc
-    with package_placeholder_evaluation(enabled=False), python_profile():
+    with (
+        package_placeholder_evaluation(enabled=False),
+        python_profile(),
+        tracing.tracer.start_as_current_span(f"ekn {type(command).__name__}"),
+    ):
         try:
             await command.run()
         except EknError as exc:

@@ -27,7 +27,7 @@ from huggorm.fod import (
 )
 from pydantic import BaseModel, Field, StringConstraints
 
-from ekn import nix, storeplaceholders
+from ekn import nix, storeplaceholders, tracing
 from ekn.engine import FIELD_MANAGER, UNIT_LABEL
 from ekn.gitops import load_raw_manifest
 from ekn.storecheck import STORE_DIR, store_paths_in_text
@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
     from huggorm import StorePath
     from huggorm.jsonprimop import JsonValue
+    from opentelemetry.util.types import AttributeValue
 
 # Every `_evaluator()` call anywhere below reads these -- letting `ekn deploy`
 # turn on verbosity/print-build-logs for its whole Validate -> cache-push ->
@@ -724,19 +725,19 @@ def _log_timing(label: str, elapsed: float) -> None:
 
 
 @contextmanager
-def timed_stage(label: str) -> Generator[None]:
-    """Print `[EKN_TIMING] label: N.NNNs` to stderr on exit, when EKN_TIMING is
-    set -- same env var/format `_log_timing` uses, as a context manager for
-    call sites (cli.py's Deploy chain, `_validation_config`'s per-attr builds)
-    that wrap a whole block rather than one already-measured span."""
-    if not _timing_enabled():
-        yield
-        return
-    start = time.monotonic()
-    try:
-        yield
-    finally:
-        _log_timing(label, time.monotonic() - start)
+def timed_stage(label: str, **attributes: AttributeValue) -> Generator[None]:
+    """A span named *label* (`ekn.tracing`) around the block, and with
+    EKN_TIMING set, `[EKN_TIMING] label: N.NNNs` on stderr at its end -- the
+    format `_log_timing` uses."""
+    with tracing.tracer.start_as_current_span(label, attributes=attributes):
+        if not _timing_enabled():
+            yield
+            return
+        start = time.monotonic()
+        try:
+            yield
+        finally:
+            _log_timing(label, time.monotonic() - start)
 
 
 async def evaluate_generated_with_spec(
@@ -1106,9 +1107,17 @@ async def _resolve_placeholders(proxy: nix.Value, groups: list[dict[str, Any]]) 
     if not storeplaceholders.has_placeholders([group["objects"] for group in groups]):
         return groups
     with timed_stage("kubeapply: resolve downstream placeholders"):
-        resolved_path = await proxy.attr("internal").attr("manifestJSONFile").realise_string()
+        manifest = proxy.attr("internal").attr("manifestJSONFile")
+        # Forced first, apart from the build, so each has its own span: forcing evaluates the manifest and writes
+        # each `.drv` it needs, and the build after it only builds. On sg1 the two together took 1019 s
+        # (2026-11-30), of which the store's `BuildPaths` was 673 s.
+        with timed_stage("kubeapply: evaluate internal.manifestJSONFile"):
+            await manifest.coerce_to_string()
+        with timed_stage("kubeapply: build internal.manifestJSONFile"):
+            resolved_path = await manifest.realise_string()
         resolved = json.loads(await Path(resolved_path).read_text())
-        unresolved_text = await proxy.attr("internal").attr("manifestJSON").to_python()
+        with timed_stage("kubeapply: to_python internal.manifestJSON"):
+            unresolved_text = await proxy.attr("internal").attr("manifestJSON").to_python()
     if not isinstance(unresolved_text, str):
         raise TypeError("internal.manifestJSON did not evaluate to a string")
     mapping = storeplaceholders.placeholder_map(json.loads(unresolved_text), resolved)
@@ -1173,8 +1182,9 @@ async def evaluate_kubeapply_config(
     if targets and exclude:
         raise ValueError("exclude and targets do not combine: name the units to apply, or the units to leave out")
     async with _evaluator() as eval_:
-        proxy = await _resolve_proxy(eval_, instance)
-        proxy = await _kubernetes_config(proxy)
+        with timed_stage("kubeapply: evaluate the configuration"):
+            proxy = await _resolve_proxy(eval_, instance)
+            proxy = await _kubernetes_config(proxy)
 
         environment = await proxy.attr("ekn").attr("environment").to_python()
 
@@ -1187,7 +1197,8 @@ async def evaluate_kubeapply_config(
             with timed_stage("kubeapply: to_python the targets' units"):
                 groups = await _target_groups(proxy.attr("kubernetes").attr("deploymentUnits"), targets)
         else:
-            groups = [await _whole_instance_group(proxy, instance_manager, exclude)]
+            with timed_stage("kubeapply: to_python the whole instance"):
+                groups = [await _whole_instance_group(proxy, instance_manager, exclude)]
 
         groups = await _resolve_placeholders(proxy, groups)
 
