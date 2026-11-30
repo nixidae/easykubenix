@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, cast
 import anyio
 import anyio.to_thread
 import httpx
-import huggorm
 import kr8s.asyncio
 import pygit2
 import rich.traceback
@@ -1918,10 +1917,7 @@ def main() -> None:
         wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
         cache_logger_on_first_use=True,
     )
-    # huggorm's default pool of 4 threads caps the store-path walk's 16
-    # concurrent queries at 4. Measured against sg1's pynixd: 3975 paths
-    # took 12.5 s on 4 threads and 3.2 s on 16.
-    huggorm.set_pool_size(storecheck.DEFAULT_JOBS)
+    storecheck.size_store_pool()
     # `backend="asyncio"`, named rather than left to the default: `kr8s` and
     # `pygit2` both bring an asyncio-only dependency, so trio is not a choice
     # this program has, and saying so here stops a default change moving it.

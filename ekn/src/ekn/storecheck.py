@@ -76,6 +76,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import anyio
+import huggorm
 import structlog
 from huggorm import AsyncSession, AsyncStore, PublicKey, StorePath, TrustedFlag
 from huggorm.errors import InvalidPath, NixError
@@ -493,6 +494,17 @@ async def assert_fetchable(  # noqa: PLR0913 -- each argument is a separate inpu
     _log.info("store paths are fetchable", paths=len(verdict.reachable))
 
 
+def size_store_pool() -> None:
+    """Give huggorm's shared pool a thread for each of the walk's `DEFAULT_JOBS` queries.
+
+    The program that owns the process calls it before its first store call:
+    huggorm refuses to resize a running pool. At huggorm's default of 4, the
+    walk ran 4 queries at a time: against sg1's pynixd, 3975 paths took
+    12.5 s on 4 threads and 3.2 s on 16.
+    """
+    huggorm.set_pool_size(DEFAULT_JOBS)
+
+
 __all__ = [
     "DEFAULT_JOBS",
     "Held",
@@ -506,6 +518,7 @@ __all__ = [
     "public_keys",
     "resend_unsigned",
     "send_again",
+    "size_store_pool",
     "still_unsigned",
     "store_paths_in",
     "walk",
