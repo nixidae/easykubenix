@@ -7,12 +7,17 @@ from typing import TYPE_CHECKING
 import structlog
 from huggorm.errors import NixError
 
+from ekn.errors import EknError
 from ekn.eval import UnrealisedPathsError, push_closure_to_store, ssh_failure_hint
 
 if TYPE_CHECKING:
     from ekn.eval import CacheConfigResult
 
 _log = structlog.get_logger()
+
+
+class CachePushError(EknError):
+    """A path the apply needs did not reach an `ekn.cacheTo` destination."""
 
 
 async def push_cache_config(cfg: CacheConfigResult, *, allow_failure: bool) -> None:
@@ -66,7 +71,7 @@ async def _push_one_cache(
         # configuration that cannot push what the apply needs, and
         # continuing would put the failure on a node an hour later.
         _log.error(str(exc))
-        raise SystemExit(1) from exc
+        raise CachePushError(str(exc), logged=True) from exc
     except NixError as exc:
         # Before the report, not after: `_report_nix_error` exits, and Nix's
         # own `failed to start SSH connection to '<host>'` is the message
@@ -76,7 +81,7 @@ async def _push_one_cache(
             _log.warning(f"cache push to {cache_to} failed, continuing anyway (--cache-allow-failure)\n{detail}")
             return
         _log.error(detail)
-        raise SystemExit(1) from exc
+        raise CachePushError(detail, logged=True) from exc
     except TimeoutError:
         # A timeout is a failure of the push like any other, so
         # `--cache-allow-failure` covers it too. Said with the setting's
@@ -92,5 +97,5 @@ async def _push_one_cache(
             _log.warning(f"{reason} Continuing anyway (--cache-allow-failure).")
             return
         _log.error(reason)
-        raise SystemExit(1) from None
+        raise CachePushError(reason, logged=True) from None
     _log.info(f"pushed {len(cache_paths)} path(s) to {cache_to}")

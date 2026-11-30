@@ -31,6 +31,7 @@ from ekn.engine import (
     converge_direct,
     prune_generation,
 )
+from ekn.errors import EknError
 from ekn.eval import (
     CacheConfigResult,
     GitOpsManifestsResult,
@@ -711,7 +712,7 @@ class SchemaCheck(FencedCommand):
             await schemagate.load_server(catalog, api, uid or declared or "unidentified")
         except (httpx.TransportError, OSError, ValueError) as exc:
             # A cluster that cannot be reached is the case yannh exists for.
-            # One that answers with the wrong uid already raised SystemExit.
+            # One that answers with the wrong uid raised ClusterFenceError, which is none of these.
             _log.warning("cannot reach the cluster; using yannh/kubernetes-json-schema", error=str(exc))
             found = await load_yannh(
                 catalog,
@@ -1146,9 +1147,6 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
                 await kubeapply.kubeapply(self.instance, options, kubeconfig=kubeconfig)
             except NixError as exc:
                 _report_nix_error(exc)
-            except kubeapply.KubeApplyError as exc:
-                _log.error(str(exc))
-                raise SystemExit(1) from exc
             except kr8s.ServerError as exc:
                 _report_server_error("apply", exc)
 
@@ -1945,4 +1943,8 @@ async def _run_profiled(command: Command) -> None:
             _log.error(str(exc))
             raise SystemExit(1) from exc
     with package_placeholder_evaluation(enabled=False), python_profile():
-        await command.run()
+        try:
+            await command.run()
+        except EknError as exc:
+            # The one place a library failure becomes an exit status.
+            raise exc.exit() from exc

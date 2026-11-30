@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 import structlog.testing
 
+from ekn.errors import EknError
 from ekn.eval import _pushing_ssh_opts, ssh_destination, ssh_failure_hint, ssh_opts_for_push
 
 if TYPE_CHECKING:
@@ -244,7 +245,7 @@ class TestTheHintReachesTheReport:
 
         self._stub(monkeypatch, NixError("SysError", "error: failed to start SSH connection to 'pynixd'"))
 
-        with structlog.testing.capture_logs() as logs, pytest.raises(SystemExit) as exc:
+        with structlog.testing.capture_logs() as logs, pytest.raises(EknError) as exc:
             await _push_one_cache(
                 ["/nix/store/aaa-cache"],
                 "ssh-ng://nix@pynixd",
@@ -252,7 +253,7 @@ class TestTheHintReachesTheReport:
                 allow_failure=False,
             )
 
-        assert exc.value.code == 1
+        assert exc.value.logged
         assert any("THE HOST KEY HINT" in str(entry.get("event", "")) for entry in logs)
 
     async def test_a_timed_out_push_prints_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -262,7 +263,7 @@ class TestTheHintReachesTheReport:
 
         self._stub(monkeypatch, TimeoutError())
 
-        with structlog.testing.capture_logs() as logs, pytest.raises(SystemExit):
+        with structlog.testing.capture_logs() as logs, pytest.raises(EknError):
             await _push_one_cache(
                 ["/nix/store/aaa-cache"],
                 "ssh-ng://nix@pynixd",

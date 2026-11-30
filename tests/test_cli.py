@@ -25,6 +25,7 @@ from ekn.cli import (
     YamlToJson,
     _push_ekn_cache,
 )
+from ekn.errors import EknError
 from ekn.eval import (
     CacheConfigResult,
     Instance,
@@ -471,9 +472,9 @@ class TestCachePushTimeout:
 
         self._stub(monkeypatch, timeout_sec=1, push=slow)
 
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(EknError) as exc:
             await _push_ekn_cache(None, ".#test", None, allow_failure=False)
-        assert exc.value.code == 1
+        assert exc.value.logged
 
     async def test_allow_failure_covers_a_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The flag's promise is "log a warning and continue". A timeout is
@@ -679,7 +680,7 @@ class TestAWholeInstancePruneNeedsItsExclusionSet:
         )
 
     async def test_an_unknown_exclusion_set_refuses_the_prune(self) -> None:
-        with pytest.raises(SystemExit, match="handAppliedUnits"):
+        with pytest.raises(EknError, match="handAppliedUnits"):
             await kubeapply.apply_groups(self._config(None), api=None, prune=True)  # type: ignore[arg-type]
 
     async def test_no_hand_applied_units_is_not_the_same_as_unknown(self) -> None:

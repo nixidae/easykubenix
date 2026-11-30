@@ -19,6 +19,7 @@ import kr8s.asyncio
 import pytest
 
 from ekn import cachepush, cli, clusterfence, kubeapply, schemagate
+from ekn.errors import EknError
 from ekn.eval import Instance, KubeApplyConfigResult
 
 if TYPE_CHECKING:
@@ -113,7 +114,7 @@ class TestTheFenceComesFirst:
         any manifest -- so this is the assertion that pins the ordering."""
         calls = wired(OTHER)
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(EknError):
             await _command().run()
 
         assert calls == ["fence"]
@@ -123,7 +124,7 @@ class TestTheFenceComesFirst:
         scales somebody's real workloads to zero."""
         calls = wired(OTHER)
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(EknError):
             await _command(pause_engine=True).run()
 
         assert "hold_the_engine" not in calls
@@ -131,7 +132,7 @@ class TestTheFenceComesFirst:
     async def test_an_undeclared_cluster_stops_there_too(self, wired: Wire) -> None:
         calls = wired(None)
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(EknError):
             await _command().run()
 
         assert calls == ["fence"]
@@ -172,7 +173,7 @@ class TestTheFenceComesFirst:
         command -- so wiring the flag to the wrong argument cannot pass."""
         calls = wired(OTHER)
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(EknError):
             await _command(i_dont_know_which_cluster_this_is=True).run()
 
         assert calls == ["fence"]
@@ -191,7 +192,7 @@ class TestTheLibraryFunction:
     async def test_its_fence_refuses_a_mismatch_in_time(self, wired: Wire) -> None:
         calls = wired(OTHER)
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(EknError):
             await kubeapply.kubeapply(Instance(file="."), kubeapply.Options(pause_engine=True))
 
         assert calls == ["fence"]

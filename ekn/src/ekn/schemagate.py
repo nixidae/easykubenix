@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 import structlog
 from anyio import Path
 
+from ekn.errors import EknError
 from ekn.schemacheck import Catalog, add_rendered_crds, check
 from ekn.schemapolicy import check_policies
 from ekn.schemasource import load_installed, load_server as _load_server_spec, load_spec_dir
@@ -25,6 +26,10 @@ if TYPE_CHECKING:
     from ekn.schemapolicy import PolicyResult
 
 _log = structlog.get_logger()
+
+
+class SchemaCheckError(EknError):
+    """An object or a tf unit breaks its schema."""
 
 
 def _report_schemas(
@@ -61,7 +66,8 @@ def _report_schemas(
     violations = len(report.violations) + len(policies.violations)
     if violations:
         _log.error("schema check failed", violations=violations, checked=checked, seconds=seconds)
-        raise SystemExit(1)
+        msg = f"schema check failed: {violations} violation(s)"
+        raise SchemaCheckError(msg, logged=True)
     _log.info("schema check passed", checked=checked, unchecked=len(report.unknown), seconds=seconds)
 
 
@@ -134,4 +140,5 @@ async def check_tofu_units(units: list[TofuUnit]) -> None:
         await check_tofu_schema(unit.name, f"{unit.config_file}/config.tf.json", unit.json_schema) for unit in units
     ]
     if not all(results):
-        raise SystemExit(1)
+        msg = "tofu schema check failed"
+        raise SchemaCheckError(msg, logged=True)

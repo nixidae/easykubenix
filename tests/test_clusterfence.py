@@ -18,6 +18,7 @@ from structlog.testing import capture_logs
 
 from ekn import clusterfence
 from ekn.clusterfence import OVERRIDE_FLAG, require
+from ekn.errors import EknError
 
 #: Shaped like a real one, because the refusal prints it as the line to paste
 #: and `ekn.clusterUid` refuses anything else at evaluation.
@@ -66,7 +67,7 @@ class TestDeclared:
     async def test_a_mismatch_names_both(self, cluster: UseCluster) -> None:
         cluster(LIVE)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), OTHER, environment=ENV)
 
         message = str(caught.value)
@@ -80,7 +81,7 @@ class TestDeclared:
         """
         cluster(LIVE)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), OTHER, environment=ENV, override=True)
 
         assert OVERRIDE_FLAG in str(caught.value), "the message must say the flag does not apply here"
@@ -91,7 +92,7 @@ class TestDeclared:
         conclude the kubeconfig is broken."""
         cluster(LIVE)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), OTHER, environment=ENV)
 
         assert "rebuilt" in str(caught.value)
@@ -101,7 +102,7 @@ class TestNotDeclared:
     async def test_it_refuses_and_prints_the_line_to_paste(self, cluster: UseCluster) -> None:
         cluster(LIVE)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), None, environment=ENV)
 
         message = str(caught.value)
@@ -126,7 +127,7 @@ class TestUnreadable:
         permission error on `kube-system` would apply to anything."""
         cluster(None, error='namespaces "kube-system" is forbidden')
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), LIVE, environment=ENV)
 
         assert "forbidden" in str(caught.value), "the reason it could not be read has to reach the operator"
@@ -134,7 +135,7 @@ class TestUnreadable:
     async def test_the_flag_does_not_help_either(self, cluster: UseCluster) -> None:
         cluster(None)
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(EknError):
             await require(FakeApi().as_api(), None, environment=ENV, override=True)
 
     async def test_a_namespace_with_no_uid_is_unreadable_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,7 +152,7 @@ class TestUnreadable:
 
         monkeypatch.setattr("ekn.fastcache.Namespace", _Namespace)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), LIVE, environment=ENV)
 
         assert "no uid" in str(caught.value)
@@ -170,7 +171,7 @@ class TestTheEnvironmentIsOnEveryMessage:
     async def test_on_a_mismatch(self, cluster: UseCluster) -> None:
         cluster(LIVE)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), OTHER, environment=ENV)
 
         assert ENV in str(caught.value)
@@ -178,7 +179,7 @@ class TestTheEnvironmentIsOnEveryMessage:
     async def test_on_an_undeclared_cluster(self, cluster: UseCluster) -> None:
         cluster(LIVE)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), None, environment=ENV)
 
         assert ENV in str(caught.value)
@@ -188,7 +189,7 @@ class TestTheEnvironmentIsOnEveryMessage:
         identifies what was being applied."""
         cluster(None)
 
-        with pytest.raises(SystemExit) as caught:
+        with pytest.raises(EknError) as caught:
             await require(FakeApi().as_api(), LIVE, environment=ENV)
 
         assert ENV in str(caught.value)

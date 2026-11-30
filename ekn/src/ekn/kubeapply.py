@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from ekn import cachepush, clusterfence, enginepause, fastcache, livestate, schemagate, seeds, storecheck
 from ekn.engine import DELIVERY_MANAGERS, ENVIRONMENT_LABEL, apply_and_prune, converge_direct, prune_generation
+from ekn.errors import EknError
 from ekn.eval import Instance, evaluate_kubeapply_config, evaluate_tofu_units, timed_stage
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
 from ekn.sops import ensure_age_identities, maybe_decrypt
@@ -37,6 +38,10 @@ if TYPE_CHECKING:
     from ekn.eval import ApplyGroup, KubeApplyConfigResult
 
 _log = structlog.get_logger()
+
+
+class KubeApplyError(EknError):
+    """The apply cannot go on."""
 
 
 async def run_pre_apply(
@@ -91,8 +96,9 @@ async def run_pre_apply(
             )
             rc = completed.returncode
     if rc != 0:
-        _log.error(f"ekn.preApplyCommand exited {rc} -- nothing has been applied")
-        raise SystemExit(1)
+        msg = f"ekn.preApplyCommand exited {rc} -- nothing has been applied"
+        _log.error(msg)
+        raise KubeApplyError(msg, logged=True)
 
 
 @dataclass(frozen=True)
@@ -152,7 +158,7 @@ async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` 
     report_failures(report)
     if not report.ok:
         scope = "instance" if group.unit is None else f"unit {group.unit}"
-        raise SystemExit(
+        raise KubeApplyError(
             f"{len(report.failures)} object(s) did not converge in this {scope}"
             + (". Nothing was pruned: a failed apply and a removed object look the same to a prune." if prune else "")
         )
@@ -211,7 +217,7 @@ async def hold_the_engine(
     exists to avoid, so the empty case must not look like success.
     """
     if not cfg.engine_pause:
-        raise SystemExit(
+        raise KubeApplyError(
             "--pause-engine, but this configuration names no engine to pause.\n"
             "Set deployment.engine.pause to the workloads holding cluster-wide write "
             "permission -- for a stock ArgoCD that is the application controller alone.\n"
@@ -256,7 +262,7 @@ async def apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn k
     """
     whole_instance = any(group.unit is None for group in cfg.groups)
     if prune and whole_instance and cfg.hand_applied_units is None:
-        raise SystemExit(
+        raise KubeApplyError(
             "refusing a whole-instance --prune: this configuration does not offer "
             "deployment.handAppliedUnits, so the units that must not be pruned are unknown.\n"
             "That list is what keeps the prune away from a bootstrap unit's objects -- "
@@ -271,7 +277,7 @@ async def apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn k
             decrypted = [await maybe_decrypt(obj) for obj in group.objects]
             prepared.append((group, await seeds.resolve(decrypted, api=api)))
     except seeds.MissingVariablesError as exc:
-        raise SystemExit(str(exc)) from exc
+        raise KubeApplyError(str(exc)) from exc
     for _group, plan in prepared:
         seeds.report(plan.actions)
 
@@ -296,7 +302,7 @@ async def apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn k
                 resign=storecheck.resend_unsigned,
             )
         except (storecheck.StorePathsUnavailableError, storecheck.NoSubstitutersError) as exc:
-            raise SystemExit(str(exc)) from exc
+            raise KubeApplyError(str(exc)) from exc
 
     cache = await open_apply_cache(
         api,
@@ -516,10 +522,6 @@ async def _apply_prepared(  # noqa: PLR0913 -- the state `apply_groups` built, h
             cache=cache,
             ready_seconds=ready_seconds,
         )
-
-
-class KubeApplyError(RuntimeError):
-    """The apply cannot go on, with a message for the operator."""
 
 
 @dataclass(frozen=True, kw_only=True)

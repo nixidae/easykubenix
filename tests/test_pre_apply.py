@@ -20,6 +20,7 @@ from collections.abc import Mapping, Sequence
 import anyio
 import pytest
 
+from ekn.errors import EknError
 from ekn.eval import Instance, KubeApplyConfigResult, evaluate_kubeapply_config
 from ekn.kubeapply import run_pre_apply
 
@@ -173,23 +174,23 @@ class TestWhatStopsTheApply:
         """Issue #5's point 3. A hook that pushes a closure and fails,
         ignored, leaves a cluster pointed at paths nothing it can reach
         holds -- and the apply that follows would look like it worked."""
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(EknError) as exc:
             await run_pre_apply(_config(_hook(tmp_path, _FAILING)), target=None)
 
-        assert exc.value.code == 1
+        assert exc.value.logged
 
     async def test_cache_allow_failure_does_not_soften_it(self, tmp_path: pathlib.Path) -> None:
         """That flag decides what to do about a cache push `ekn` runs. A hook
         that exits non-zero has made its own decision, and `ekn` obeys it --
         a hook that wants to be advisory exits 0."""
-        with pytest.raises(SystemExit) as exc:
+        with pytest.raises(EknError) as exc:
             await run_pre_apply(
                 _config(_hook(tmp_path, _FAILING)),
                 target=None,
                 cache_allow_failure=True,
             )
 
-        assert exc.value.code == 1
+        assert exc.value.logged
 
     async def test_no_command_runs_nothing(self) -> None:
         await run_pre_apply(_config(None), target=None)

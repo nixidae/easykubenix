@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from ekn.errors import EknError
 from ekn.fastcache import ClusterIdUnreadableError, read_cluster_id
 
 if TYPE_CHECKING:
@@ -36,8 +37,12 @@ def _adopt(uid: str) -> str:
     return f'Add this to the configuration:\n\n    ekn.clusterUid = "{uid}";\n'
 
 
+class ClusterFenceError(EknError):
+    """The cluster is not the one the configuration names, or cannot be named."""
+
+
 async def require(api: Api, declared: str | None, *, environment: str, override: bool = False) -> str | None:
-    """Check this cluster against *declared*, or raise `SystemExit`.
+    """Check this cluster against *declared*, or raise `ClusterFenceError`.
 
     Returns the uid it read, so a caller that needs it again -- `open_cache`
     does -- asks the API server once.
@@ -70,7 +75,7 @@ async def require(api: Api, declared: str | None, *, environment: str, override:
     try:
         actual = await read_cluster_id(api)
     except ClusterIdUnreadableError as exc:
-        raise SystemExit(
+        raise ClusterFenceError(
             f"refusing to act: this command cannot tell which cluster it is talking to, "
             f"so it cannot check environment {environment!r} against it.\n"
             f"{exc}\n"
@@ -88,7 +93,7 @@ async def require(api: Api, declared: str | None, *, environment: str, override:
                 option="ekn.clusterUid",
             )
             return actual
-        raise SystemExit(
+        raise ClusterFenceError(
             f"refusing to act: environment {environment!r} does not say which cluster it is "
             f"for, and the kubeconfig points at {actual}.\n\n"
             f"{_adopt(actual)}\n"
@@ -96,7 +101,7 @@ async def require(api: Api, declared: str | None, *, environment: str, override:
         )
 
     if declared != actual:
-        raise SystemExit(
+        raise ClusterFenceError(
             f"refusing to act: environment {environment!r} is for cluster {declared}, "
             f"and the kubeconfig points at {actual}.\n\n"
             f"Either point at the right cluster, or change ekn.clusterUid if this one "

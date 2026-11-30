@@ -9,6 +9,7 @@ from anyio import Path
 
 from ekn._cli import Command
 from ekn.cli import KubeApply, Tofu, TofuApply, TofuOutput, parse
+from ekn.errors import EknError
 from ekn.eval import Instance, TofuUnit
 from ekn.kubeapply import _check_shipped_tofu_units
 from ekn.schemagate import check_tofu_units
@@ -562,7 +563,7 @@ async def test_the_schema_check_refuses_a_violating_unit(tmp_path: pathlib.Path)
     unit = _unit(tmp_path, "infra", "tofu", {"resource": {"random_bogus": {"a": {}}}})
     await Path(unit.json_schema).write_text(json.dumps(_SCHEMA))
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(EknError):
         await check_tofu_units([unit])
 
 
@@ -592,7 +593,7 @@ class TestKubeApplyTofuCheck:
         monkeypatch.setattr("ekn.kubeapply.evaluate_tofu_units", evaluate)
         objects = [{"kind": "TofuUnit", "metadata": {"annotations": {UNITS_ANNOTATION: "day2"}}}]
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(EknError):
             await _check_shipped_tofu_units(Instance(), objects)
         assert asked == [frozenset({"day2"})]
 
