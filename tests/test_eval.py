@@ -13,7 +13,7 @@ from huggorm_bindings import get_setting
 from json_at import at, list_at, mapping_at
 from kappy.apply import DEFAULT_BARRIER_PRIORITY
 
-from ekn.engine import FIELD_MANAGER
+from ekn.engine import FIELD_MANAGER, prune_selector
 from ekn.eval import (
     Identity,
     Instance,
@@ -1408,6 +1408,66 @@ class TestGitOpsTargetSubmoduleEndToEnd:
         cfg = await evaluate_kubeapply_config(Instance(probe), [])
 
         assert cfg.groups[-1].field_manager == FIELD_MANAGER
+
+
+class TestExclude:
+    """`evaluate_kubeapply_config(..., exclude=...)`: the whole instance less
+    some units, with the prune kept away from them."""
+
+    @staticmethod
+    def _probe(tmp_path: Path) -> Path:
+        raw = tmp_path / "raw.yaml"
+        raw.write_text("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: raw-a\n  namespace: app\n")
+        probe = tmp_path / "exclude.nix"
+        probe.write_text(f"""
+            (import {PROJECT_ROOT} {{ }}).lib.easykubenix {{
+              modules = [{{
+                ekn.environment = "easykubenix";
+                deployment.deployBranch = "deploy";
+                deployment.units.a = {{ }};
+                deployment.units.b = {{ }};
+                deployment.units.bootstrap = {{
+                  path = "bootstrap";
+                  modules = [{{ kubernetes.objects.argocd.ConfigMap.root.data.key = "value"; }}];
+                }};
+                kubernetes.objects.app.ConfigMap.a1 = {{ ekn.deploymentUnit = "a"; }};
+                kubernetes.objects.app.ConfigMap.b1 = {{ ekn.deploymentUnit = "b"; }};
+                kubernetes.objects.app.ConfigMap.loose.data.key = "value";
+                kubernetes.rawFiles = [{{ path = {raw}; deploymentUnit = "a"; }}];
+              }}];
+            }}
+        """)
+        return probe
+
+    async def test_the_excluded_units_objects_are_left_out(self, tmp_path: Path) -> None:
+        probe = self._probe(tmp_path)
+        whole = await evaluate_kubeapply_config(Instance(probe), [])
+        excluded = await evaluate_kubeapply_config(Instance(probe), [], exclude=["a"])
+        unit_a = await evaluate_kubeapply_config(Instance(probe), ["a"])
+
+        assert sorted(obj["metadata"]["name"] for obj in excluded.objects) == ["b1", "loose"]
+        # What the filter removed is exactly what `--target a` sends: the
+        # unit label and the unit's own object list agree.
+        removed = [obj for obj in whole.objects if obj not in excluded.objects]
+        assert sorted(obj["metadata"]["name"] for obj in removed) == ["a1", "raw-a"]
+        assert sorted(obj["metadata"]["name"] for obj in unit_a.groups[-1].objects) == ["a1", "raw-a"]
+        assert [group.unit for group in excluded.groups] == [None]
+
+    async def test_a_prune_spares_the_excluded_and_the_hand_applied_units(self, tmp_path: Path) -> None:
+        cfg = await evaluate_kubeapply_config(Instance(self._probe(tmp_path)), [], exclude=["a"])
+
+        assert cfg.spared_units == ("bootstrap", "a")
+        assert prune_selector(environment="easykubenix", unit=None, hand_applied=cfg.spared_units) == (
+            "ekn.dev/environment=easykubenix,ekn.dev/deployment-unit notin (a,bootstrap)"
+        )
+
+    async def test_an_unknown_unit_names_the_declared_units(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match=r"unknown gitops target 'nope'; declared targets: a, b, bootstrap"):
+            await evaluate_kubeapply_config(Instance(self._probe(tmp_path)), [], exclude=["nope"])
+
+    async def test_it_does_not_combine_with_targets(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="do not combine"):
+            await evaluate_kubeapply_config(Instance(self._probe(tmp_path)), ["b"], exclude=["a"])
 
 
 class TestAssertionsAndWarnings:

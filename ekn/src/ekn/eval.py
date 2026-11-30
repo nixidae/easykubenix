@@ -223,6 +223,9 @@ class KubeApplyConfigResult(BaseModel):
     #: delete every hand-applied unit's objects. An easykubenix older than
     #: the option is the way this happens; see `KubeApply.run`.
     hand_applied_units: list[str] | None = Field(default=None, alias="handAppliedUnits")
+    #: The units a whole-instance apply left out on request: their objects are
+    #: not in `groups`, and a prune leaves them alone. See `spared_units`.
+    excluded_units: list[str] = Field(default_factory=list)
     #: `deployment.declaredUnits`, read only to warn. See `apply._prune`.
     declared_units: list[str] | None = Field(default=None, alias="declaredUnits")
     #: `kubernetes.apiMappings` -- kind to apiVersion, so a prune scans kinds
@@ -255,6 +258,15 @@ class KubeApplyConfigResult(BaseModel):
     #: What the cache push sends, from this same evaluation (#1130). `None`
     #: when the caller did not ask: `--no-cache-push`.
     cache: CacheConfigResult | None = None
+
+    @property
+    def spared_units(self) -> tuple[str, ...]:
+        """The units a whole-instance prune must not touch.
+
+        One value for both apply paths: an object left out of the desired set
+        but still inside the prune selector is deleted.
+        """
+        return (*(self.hand_applied_units or ()), *self.excluded_units)
 
     @property
     def objects(self) -> list[dict[str, Any]]:
@@ -1020,6 +1032,58 @@ async def _target_groups(units: nix.Value, targets: Sequence[str]) -> list[dict[
     return [{**_unit_group(entries, name), "prunable": name in targets} for name in order]
 
 
+def _unit_label(obj: object) -> object:
+    metadata = obj.get("metadata") if isinstance(obj, dict) else None
+    labels = metadata.get("labels") if isinstance(metadata, dict) else None
+    return labels.get(UNIT_LABEL) if isinstance(labels, dict) else None
+
+
+async def _whole_instance_group(proxy: nix.Value, field_manager: str, exclude: Sequence[str]) -> dict[str, Any]:
+    """`kubernetes.generated` and the raw files as one `ApplyGroup`'s fields,
+    less the objects of the units in `exclude`.
+
+    The filter reads the unit label, which easykubenix renders onto every
+    object of a unit and `_raw_manifest_in_unit` adds to a raw file. The
+    excluded units still evaluate, and the cache push still sends their
+    paths, as for a `--target` apply.
+    """
+    kubernetes = proxy.attr("kubernetes")
+    if exclude:
+        declared = await kubernetes.attr("deploymentUnits").attr_names()
+        for name in exclude:
+            if name not in declared:
+                raise _unknown_unit(name, declared)
+    generated = await kubernetes.attr("generated").to_python()
+    if not isinstance(generated, list):
+        raise ValueError("kubernetes.generated did not evaluate to a list")
+    raw_files = await kubernetes.attr("rawFiles").to_python()
+    if not isinstance(raw_files, list):
+        raise ValueError("kubernetes.rawFiles did not evaluate to a list")
+    raw_file_paths: list[tuple[str, str | None]] = []
+    for entry in raw_files:
+        if not isinstance(entry, dict):
+            continue
+        entry_path = entry.get("path")
+        if not isinstance(entry_path, str):
+            continue
+        entry_unit = entry.get("deploymentUnit")
+        raw_file_paths.append((entry_path, entry_unit if isinstance(entry_unit, str) else None))
+    objects = [*generated, *_load_raw_manifests(raw_file_paths)]
+    return {
+        "unit": None,
+        # `deployment.fieldManager`, and not the built-in default.
+        #
+        # A whole-instance apply has no unit to ask, and hard-coding the
+        # default here is what split ownership on every deployment that names
+        # a successor per unit: the targeted applies wrote as the successor,
+        # this one wrote as `ekn`, and neither could drop a field the other
+        # owned. The symptom is an object the API server refuses for ever --
+        # a probe that changed handler type keeps both handlers.
+        "field_manager": field_manager,
+        "objects": [obj for obj in objects if _unit_label(obj) not in exclude],
+    }
+
+
 def _unit_group(units: JsonValue, name: str) -> dict[str, Any]:
     """One deployment unit as an `ApplyGroup`'s fields."""
     objects, raw_file_paths, field_manager, _ = _unpack_gitops_target(units, name)
@@ -1080,6 +1144,7 @@ async def evaluate_kubeapply_config(
     targets: Sequence[str],
     *,
     cache: bool = False,
+    exclude: Sequence[str] = (),
 ) -> KubeApplyConfigResult:
     """Resolve the object list `ekn kubeapply` should apply, plus the
     `ekn.environment`/`ekn.resourcePriority` `apply_and_prune` needs
@@ -1097,10 +1162,16 @@ async def evaluate_kubeapply_config(
     easykubenix renders onto a unit's objects, which the caller turns into a
     prune selector -- see `apply.prune_selector`.
 
+    `exclude` leaves those units out of the whole-instance group, and the
+    result's `spared_units` keeps a prune away from them. It does not combine
+    with `targets`: a targeted apply already names what it sends.
+
     `cache` adds the cache push's paths from this evaluation. A second
     evaluation reads the working tree again, and an edit between the two
     pushed one manifest and applied another (#1130).
     """
+    if targets and exclude:
+        raise ValueError("exclude and targets do not combine: name the units to apply, or the units to leave out")
     async with _evaluator() as eval_:
         proxy = await _resolve_proxy(eval_, instance)
         proxy = await _kubernetes_config(proxy)
@@ -1116,37 +1187,7 @@ async def evaluate_kubeapply_config(
             with timed_stage("kubeapply: to_python the targets' units"):
                 groups = await _target_groups(proxy.attr("kubernetes").attr("deploymentUnits"), targets)
         else:
-            generated = await proxy.attr("kubernetes").attr("generated").to_python()
-            if not isinstance(generated, list):
-                raise ValueError("kubernetes.generated did not evaluate to a list")
-            raw_files = await proxy.attr("kubernetes").attr("rawFiles").to_python()
-            if not isinstance(raw_files, list):
-                raise ValueError("kubernetes.rawFiles did not evaluate to a list")
-            raw_file_paths: list[tuple[str, str | None]] = []
-            for entry in raw_files:
-                if not isinstance(entry, dict):
-                    continue
-                entry_path = entry.get("path")
-                if not isinstance(entry_path, str):
-                    continue
-                entry_unit = entry.get("deploymentUnit")
-                raw_file_paths.append((entry_path, entry_unit if isinstance(entry_unit, str) else None))
-            groups = [
-                {
-                    "unit": None,
-                    # `deployment.fieldManager`, and not the built-in default.
-                    #
-                    # A whole-instance apply has no unit to ask, and hard-
-                    # coding the default here is what split ownership on every
-                    # deployment that names a successor per unit: the targeted
-                    # applies wrote as the successor, this one wrote as `ekn`,
-                    # and neither could drop a field the other owned. The
-                    # symptom is an object the API server refuses for ever --
-                    # a probe that changed handler type keeps both handlers.
-                    "field_manager": instance_manager,
-                    "objects": [*generated, *_load_raw_manifests(raw_file_paths)],
-                }
-            ]
+            groups = [await _whole_instance_group(proxy, instance_manager, exclude)]
 
         groups = await _resolve_placeholders(proxy, groups)
 
@@ -1203,6 +1244,7 @@ async def evaluate_kubeapply_config(
                 "resource_priority": await proxy.attr("ekn").attr("resourcePriority").to_python(),
                 "sops_age_identities": await proxy.attr("kubernetes").attr("sopsAgeIdentities").to_python(),
                 "handAppliedUnits": hand_applied,
+                "excluded_units": list(exclude),
                 "declaredUnits": declared,
                 "apiMappings": await proxy.attr("kubernetes").attr("apiMappings").to_python(),
                 "enginePause": engine_pause,

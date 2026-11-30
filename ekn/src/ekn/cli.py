@@ -986,6 +986,10 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
 
     cli_name = "kubeapply"
 
+    exclude: list[str] = opt(
+        help="Apply everything except these deployment units, and prune none of their objects. "
+        "Repeat the flag or separate names with commas. Does not combine with --target.",
+    )
     prune: bool = opt(
         False,
         help="Delete previously-applied objects no longer present in this apply. Scoped by label: ekn.dev/environment plus each named target's ekn.dev/deployment-unit with --target, otherwise ekn.dev/environment excluding the hand-applied units (deployment.handAppliedUnits). Never deletes an object owned by a controller.",
@@ -1123,6 +1127,7 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
 
         options = kubeapply.Options(
             targets=tuple(self.targets),
+            exclude=tuple(name.strip() for value in self.exclude or [] for name in value.split(",") if name.strip()),
             prune=self.prune,
             converge=kubeapply.ConvergeOptions(
                 enabled=self.converge,

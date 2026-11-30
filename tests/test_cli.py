@@ -792,6 +792,64 @@ class TestAWholeInstanceConvergingApply:
         assert seen == {"prune": True}
 
 
+class TestAnExcludedUnitIsNotPruned:
+    """`Options.exclude` leaves a unit's objects out of the desired set, so
+    both apply paths must also leave them out of the prune scope. Missing on
+    either path, the prune deletes that unit from the cluster."""
+
+    @staticmethod
+    def _config() -> KubeApplyConfigResult:
+        return KubeApplyConfigResult.model_validate(
+            {
+                "groups": [{"unit": None, "field_manager": "ekn", "objects": []}],
+                "environment": "test",
+                "resource_priority": {},
+                "sops_age_identities": [],
+                "handAppliedUnits": ["bootstrap"],
+                "excluded_units": ["mailer"],
+            }
+        )
+
+    async def test_the_barrier_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import ekn.kubeapply as apply_module
+
+        seen: dict[str, Any] = {}
+
+        async def _apply_and_prune(*_args: Any, **kwargs: Any) -> None:
+            seen["hand_applied"] = kwargs["hand_applied"]
+
+        monkeypatch.setattr(apply_module, "apply_and_prune", _apply_and_prune)
+
+        await kubeapply.apply_groups(self._config(), api=None, prune=True)  # type: ignore[arg-type]
+
+        assert seen == {"hand_applied": ("bootstrap", "mailer")}
+
+    async def test_the_converge_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from kappy.converge import ConvergeReport
+
+        import ekn.kubeapply as apply_module
+
+        seen: dict[str, Any] = {}
+
+        async def _converge_direct(objects: Any, **_kwargs: Any) -> Any:
+            return ConvergeReport(applied=len(objects), skipped=0, failures=[]), {}
+
+        async def _prune_generation(*_args: Any, **kwargs: Any) -> None:
+            seen["hand_applied"] = kwargs["hand_applied"]
+
+        monkeypatch.setattr(apply_module, "converge_direct", _converge_direct)
+        monkeypatch.setattr(apply_module, "prune_generation", _prune_generation)
+
+        await kubeapply.apply_groups(
+            self._config(),
+            api=None,  # type: ignore[arg-type]
+            prune=True,
+            converge=apply_module.ConvergeOptions(enabled=True),
+        )
+
+        assert seen == {"hand_applied": ("bootstrap", "mailer")}
+
+
 class TestTheEnginePauseHoldsObjectsBack:
     """A paused engine's own workloads are neither applied nor pruned.
 

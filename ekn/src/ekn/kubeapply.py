@@ -168,7 +168,7 @@ async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` 
             desired=desired,
             environment=cfg.environment,
             unit=group.unit,
-            hand_applied=cfg.hand_applied_units or (),
+            hand_applied=cfg.spared_units,
             declared_units=cfg.declared_units,
             prune_kinds=cfg.api_mappings,
             protect=protect,
@@ -504,7 +504,7 @@ async def _apply_prepared(  # noqa: PLR0913 -- the state `apply_groups` built, h
             unit=group.unit,
             field_manager=group.field_manager,
             resource_priority=cfg.resource_priority,
-            hand_applied=cfg.hand_applied_units or (),
+            hand_applied=cfg.spared_units,
             declared_units=cfg.declared_units,
             # Every kind the configuration knows, so a prune finds the objects
             # of a component removed from it. Without this the scan covers
@@ -533,6 +533,9 @@ class Options:
     """
 
     targets: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    """Apply the whole instance less these units, and prune none of theirs.
+    Does not combine with `targets`."""
     prune: bool = False
     converge: ConvergeOptions = ConvergeOptions()
     ready_seconds: float = DEFAULT_READY_SECONDS
@@ -563,10 +566,15 @@ async def kubeapply(
     options = options or Options()
     with package_placeholder_evaluation(enabled=False):
         try:
-            cfg = await evaluate_kubeapply_config(instance, options.targets, cache=options.cache_push)
+            cfg = await evaluate_kubeapply_config(
+                instance, options.targets, cache=options.cache_push, exclude=options.exclude
+            )
         except ValidationError as exc:
             msg = f"invalid kubeapply config: {exc}"
             raise KubeApplyError(msg) from exc
+        except ValueError as exc:
+            # An unknown unit name, or `targets` with `exclude`.
+            raise KubeApplyError(str(exc)) from exc
 
         if not options.skip_schema_check:
             # Before the push and the fence: it needs no cluster, so a unit
