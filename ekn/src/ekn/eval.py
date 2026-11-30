@@ -1008,7 +1008,7 @@ def _unknown_unit(name: str, declared: Iterable[str]) -> ValueError:
     return ValueError(f"unknown gitops target {name!r}; declared targets: {', '.join(sorted(declared)) or '(none)'}")
 
 
-async def _target_groups(units: nix.Value, targets: Sequence[str]) -> list[dict[str, Any]]:
+async def _target_groups(units: nix.Value, targets: Sequence[str], *, realise: bool = False) -> list[dict[str, Any]]:
     """The `ApplyGroup` fields a `--target` apply sends, in order: each
     target's dependency closure, deepest first, then the target. A unit
     appears once, where it first comes, and only a named one is prunable.
@@ -1029,7 +1029,7 @@ async def _target_groups(units: nix.Value, targets: Sequence[str]) -> list[dict[
                 raise _unknown_unit(name, declared)
             if name not in order:
                 order.append(name)
-    entries = {name: await units.attr(name).to_python() for name in order}
+    entries = {name: await _read(units.attr(name), realise=realise) for name in order}
     return [{**_unit_group(entries, name), "prunable": name in targets} for name in order]
 
 
@@ -1039,14 +1039,16 @@ def _unit_label(obj: object) -> object:
     return labels.get(UNIT_LABEL) if isinstance(labels, dict) else None
 
 
-async def _whole_instance_group(proxy: nix.Value, field_manager: str, exclude: Sequence[str]) -> dict[str, Any]:
+async def _whole_instance_group(
+    proxy: nix.Value, field_manager: str, exclude: Sequence[str], *, realise: bool = False
+) -> dict[str, Any]:
     """`kubernetes.generated` and the raw files as one `ApplyGroup`'s fields,
     less the objects of the units in `exclude`.
 
     The filter reads the unit label, which easykubenix renders onto every
-    object of a unit and `_raw_manifest_in_unit` adds to a raw file. The
-    excluded units still evaluate, and the cache push still sends their
-    paths, as for a `--target` apply.
+    object of a unit and `_raw_manifest_in_unit` adds to a raw file. It runs
+    after the read, so with *realise* the excluded units' paths are built
+    too; the cache push sends only what the remaining objects name.
     """
     kubernetes = proxy.attr("kubernetes")
     if exclude:
@@ -1054,7 +1056,7 @@ async def _whole_instance_group(proxy: nix.Value, field_manager: str, exclude: S
         for name in exclude:
             if name not in declared:
                 raise _unknown_unit(name, declared)
-    generated = await kubernetes.attr("generated").to_python()
+    generated = await _read(kubernetes.attr("generated"), realise=realise)
     if not isinstance(generated, list):
         raise ValueError("kubernetes.generated did not evaluate to a list")
     raw_files = await kubernetes.attr("rawFiles").to_python()
@@ -1095,39 +1097,38 @@ def _unit_group(units: JsonValue, name: str) -> dict[str, Any]:
     }
 
 
-async def _resolve_placeholders(proxy: nix.Value, groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """`groups` with each downstream placeholder replaced by its store path.
+async def _read(value: nix.Value, *, realise: bool) -> JsonValue:
+    """*value* as plain data. With *realise*, every store path it names is
+    built first and each downstream placeholder becomes its path
+    (`Value.realise_json`): one build of what these objects name, and no
+    more."""
+    if realise:
+        with timed_stage("kubeapply: build what the objects name"):
+            return await value.realise_json()
+    return await value.to_python()
 
-    `to_python` reads strings as evaluation left them, and a content-addressed
-    or dynamic output is still a placeholder there. Only the build of
-    `internal.manifestJSONFile` resolves it, so that build, paired with
-    `internal.manifestJSON`, gives the paths (`ekn.storeplaceholders`). It is
-    skipped when no object holds a placeholder.
+
+async def _groups(
+    proxy: nix.Value, targets: Sequence[str], field_manager: str, exclude: Sequence[str], *, realise: bool
+) -> list[dict[str, Any]]:
+    """The groups to apply, read once, or twice when a placeholder is left.
+
+    A content-addressed or dynamic output is a placeholder until it is built,
+    so a read that did not build reads again, building.
     """
+    if targets:
+        # Each group keeps its own `fieldManager`; see `ApplyGroup`.
+        with timed_stage("kubeapply: to_python the targets' units"):
+            groups = await _target_groups(proxy.attr("kubernetes").attr("deploymentUnits"), targets, realise=realise)
+    else:
+        with timed_stage("kubeapply: to_python the whole instance"):
+            groups = [await _whole_instance_group(proxy, field_manager, exclude, realise=realise)]
     if not storeplaceholders.has_placeholders([group["objects"] for group in groups]):
         return groups
-    with timed_stage("kubeapply: resolve downstream placeholders"):
-        manifest = proxy.attr("internal").attr("manifestJSONFile")
-        # Forced first, apart from the build, so each has its own span: forcing evaluates the manifest and writes
-        # each `.drv` it needs, and the build after it only builds. On sg1 the two together took 1019 s
-        # (2026-11-30), of which the store's `BuildPaths` was 673 s.
-        with timed_stage("kubeapply: evaluate internal.manifestJSONFile"):
-            await manifest.coerce_to_string()
-        with timed_stage("kubeapply: build internal.manifestJSONFile"):
-            resolved_path = await manifest.realise_string()
-        resolved = json.loads(await Path(resolved_path).read_text())
-        with timed_stage("kubeapply: to_python internal.manifestJSON"):
-            unresolved_text = await proxy.attr("internal").attr("manifestJSON").to_python()
-    if not isinstance(unresolved_text, str):
-        raise TypeError("internal.manifestJSON did not evaluate to a string")
-    mapping = storeplaceholders.placeholder_map(json.loads(unresolved_text), resolved)
-    rewritten = [{**group, "objects": storeplaceholders.rewrite(group["objects"], mapping)} for group in groups]
-    if storeplaceholders.has_placeholders([group["objects"] for group in rewritten]):
-        raise ValueError(
-            "a downstream placeholder is in the objects to apply and not in internal.manifestJSON, "
-            "so no build resolves it"
-        )
-    return rewritten
+    if not realise:
+        return await _groups(proxy, targets, field_manager, exclude, realise=True)
+    # A string whose context was discarded keeps its placeholder: nothing says what to build.
+    raise ValueError("a downstream placeholder is in the objects to apply, and its string names no derivation to build")
 
 
 async def _instance_field_manager(deployment: Any) -> str:
@@ -1192,15 +1193,8 @@ async def evaluate_kubeapply_config(
         # Read before the groups, because the untargeted group needs it.
         instance_manager = await _instance_field_manager(deployment)
 
-        if targets:
-            # Each group keeps its own `fieldManager`; see `ApplyGroup`.
-            with timed_stage("kubeapply: to_python the targets' units"):
-                groups = await _target_groups(proxy.attr("kubernetes").attr("deploymentUnits"), targets)
-        else:
-            with timed_stage("kubeapply: to_python the whole instance"):
-                groups = [await _whole_instance_group(proxy, instance_manager, exclude)]
-
-        groups = await _resolve_placeholders(proxy, groups)
+        # The push sends what the objects name, so it is built here, with them.
+        groups = await _groups(proxy, targets, instance_manager, exclude, realise=cache)
 
         # Absent on an easykubenix older than the option. Left as `None`, which
         # a whole-instance `--prune` reads as "the exclusion set is unknown"
@@ -1264,7 +1258,7 @@ async def evaluate_kubeapply_config(
                 "unitFieldManagers": unit_managers,
                 "preApplyCommand": pre_apply_command,
                 "clusterUid": cluster_uid,
-                "cache": await _cache_config(proxy) if cache else None,
+                "cache": await _cache_config(proxy, named=_named_paths(groups)) if cache else None,
             }
         )
 
@@ -1296,10 +1290,19 @@ async def evaluate_cache_config(
         return await _cache_config(await _kubernetes_config(proxy))
 
 
-async def _cache_config(proxy: nix.Value) -> CacheConfigResult:
+def _named_paths(groups: list[dict[str, Any]]) -> set[str]:
+    """Every store path the groups' objects name, as their text names it."""
+    return {f"{STORE_DIR}/{name}" for name in store_paths_in_text(json.dumps([group["objects"] for group in groups]))}
+
+
+async def _cache_config(proxy: nix.Value, *, named: set[str] | None = None) -> CacheConfigResult:
     """`evaluate_cache_config`'s answer, from a cluster configuration already
     evaluated. `ekn kubeapply` asks it of the evaluation it applies, so the
-    push and the apply read the working tree once (#1130)."""
+    push and the apply read the working tree once (#1130).
+
+    *named*: the paths the objects to apply name, built already
+    (`_groups`). Without it, the paths come from building
+    `internal.manifestJSONFile`, which names every object's."""
     declared = await proxy.attr("ekn").attr("cacheTo").to_python()
     if declared is None:
         return CacheConfigResult.model_validate({"cache_to": []})
@@ -1310,10 +1313,11 @@ async def _cache_config(proxy: nix.Value) -> CacheConfigResult:
     timeout_sec = await proxy.attr("ekn").attr("cacheTimeoutSec").to_python()
     accept_new = await proxy.attr("ekn").attr("cacheAcceptNewHostKeys").to_python()
 
-    with timed_stage("cache-push: build the manifest and realise its closure"):
-        manifest_out = await proxy.attr("internal").attr("manifestJSONFile").realise_string()
-    manifest_text = await Path(manifest_out).read_text()
-    cache_paths = sorted(f"{STORE_DIR}/{name}" for name in store_paths_in_text(manifest_text))
+    if named is None:
+        with timed_stage("cache-push: build the manifest and realise its closure"):
+            manifest_out = await proxy.attr("internal").attr("manifestJSONFile").realise_string()
+        named = {f"{STORE_DIR}/{name}" for name in store_paths_in_text(await Path(manifest_out).read_text())}
+    cache_paths = sorted(named)
     return CacheConfigResult.model_validate(
         {
             "cache_to": cache_to,

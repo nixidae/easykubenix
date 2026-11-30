@@ -131,6 +131,15 @@ class Value:
         value: JsonValue = json.loads(await (await self.value()).to_json())
         return value
 
+    async def realise_json(self) -> JsonValue:
+        """`to_python`, with every store path its strings name built, and
+        each content-addressed placeholder rewritten to the path it became.
+
+        One build for the whole value, of what its strings name and no more.
+        """
+        value: JsonValue = json.loads(await (await self.value()).realise_json())
+        return value
+
     async def realise_string(self) -> str:
         """The value as a string, with every store path it names built.
 
@@ -138,12 +147,6 @@ class Value:
         derivation's default output is built.
         """
         return await (await self.value()).realise_string()
-
-    async def coerce_to_string(self) -> str:
-        """The value as a string, as `nix eval --raw` prints it, with nothing
-        built: a derivation is its `outPath`, after each `.drv` it needs is
-        written."""
-        return await (await self.value()).coerce_to_string()
 
     async def auto_call(self) -> Value:
         """Apply with no arguments, as Nix's `autoCallFunction` does."""
