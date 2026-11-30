@@ -234,13 +234,13 @@ class TestTheHintReachesTheReport:
         async def hint(*_args: object, **_kwargs: object) -> str:
             return "THE HOST KEY HINT"
 
-        monkeypatch.setattr("ekn.cli.push_closure_to_store", push)
-        monkeypatch.setattr("ekn.cli.ssh_failure_hint", hint)
+        monkeypatch.setattr("ekn.cachepush.push_closure_to_store", push)
+        monkeypatch.setattr("ekn.cachepush.ssh_failure_hint", hint)
 
     async def test_a_failed_push_prints_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from huggorm.errors import NixError
 
-        from ekn.cli import _push_one_cache
+        from ekn.cachepush import _push_one_cache
 
         self._stub(monkeypatch, NixError("SysError", "error: failed to start SSH connection to 'pynixd'"))
 
@@ -258,7 +258,7 @@ class TestTheHintReachesTheReport:
     async def test_a_timed_out_push_prints_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A host that drops packets rather than refusing them ends here, and
         that is the case where "is it the key or the route" is hardest."""
-        from ekn.cli import _push_one_cache
+        from ekn.cachepush import _push_one_cache
 
         self._stub(monkeypatch, TimeoutError())
 
@@ -275,7 +275,7 @@ class TestTheHintReachesTheReport:
     async def test_allow_failure_keeps_it_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from huggorm.errors import NixError
 
-        from ekn.cli import _push_one_cache
+        from ekn.cachepush import _push_one_cache
 
         self._stub(monkeypatch, NixError("SysError", "error: failed to start SSH connection to 'pynixd'"))
 

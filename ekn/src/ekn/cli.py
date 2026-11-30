@@ -3,13 +3,9 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
 import sys
-import tempfile
-import time
-from dataclasses import dataclass
 from pathlib import Path as _Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, TextIO, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, cast
 
 import anyio
 import anyio.to_thread
@@ -21,29 +17,25 @@ import structlog
 from anyio import Path
 from huggorm.errors import NixError
 from huggorm.jsonprimop import JsonValue
-from kappy.converge import DEFAULT_CONCURRENCY, DEFAULT_SETTLE_SECONDS, DEFAULT_WAIT_SECONDS, object_key
+from kappy.converge import DEFAULT_CONCURRENCY, DEFAULT_SETTLE_SECONDS, DEFAULT_WAIT_SECONDS
 from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import TypeAdapter, ValidationError
 
-from ekn import clusterfence, enginepause, fastcache, livestate, seeds, storecheck, worktree
+from ekn import cachepush, clusterfence, fastcache, kubeapply, schemagate, seeds, storecheck, worktree
 from ekn._cli import Command, build_parser, complete, dispatch, opt, pos
 from ekn.clusterdiff import cluster_diff
 from ekn.engine import (
-    DELIVERY_MANAGERS,
-    ENVIRONMENT_LABEL,
     FIELD_MANAGER,
     apply_and_prune,
     converge_direct,
     prune_generation,
 )
 from ekn.eval import (
-    ApplyGroup,
     CacheConfigResult,
     GitOpsManifestsResult,
     Instance,
     KubeApplyConfigResult,
-    UnrealisedPathsError,
     evaluate_cache_config,
     evaluate_file,
     evaluate_flake,
@@ -59,7 +51,6 @@ from ekn.eval import (
     push_closure_to_store,
     python_profile,
     realise_attr,
-    ssh_failure_hint,
     timed_stage,
     verbose_session,
 )
@@ -82,9 +73,8 @@ from ekn.gitops import (
 from ekn.nixyaml import from_go_like_yaml_stream, from_yaml11_stream, from_yaml_stream, to_yaml
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation, warn_unwrapped_packages
 from ekn.reclaim import reclaim
-from ekn.schemacheck import Catalog, GroupVersionKind, Report, add_rendered_crds, check
-from ekn.schemapolicy import PolicyResult, check_policies
-from ekn.schemasource import load_installed, load_server, load_spec_dir, load_yannh
+from ekn.schemacheck import Catalog, GroupVersionKind
+from ekn.schemasource import load_yannh
 from ekn.sops import ensure_age_identities, maybe_decrypt
 from ekn.tofu import (
     TofuError,
@@ -95,13 +85,11 @@ from ekn.tofu import (
     output as tofu_output,
     run_chain,
 )
-from ekn.tofuschema import build_schema as build_tofu_schema, check as tofu_schema_check, shipped_units
+from ekn.tofuschema import build_schema as build_tofu_schema, shipped_units
 from ekn.validation import EphemeralControlPlane, load_manifest_objects, prepare_validation_objects
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
-
-    from kappy.apply import ObjectKey
+    from collections.abc import Callable, Sequence
 
     from ekn.eval import SchemaCheckConfig, TofuUnit
 
@@ -245,7 +233,7 @@ class FencedCommand(AttrCommand):
     `_fence` goes immediately after the `kr8s.asyncio.api(...)` that a
     subclass builds, and above the first thing that writes. In `kubeapply`
     that means above `ensure_age_identities`, which creates a Namespace and a
-    Secret, and above `_hold_the_engine`, which scales workloads down: both
+    Secret, and above `kubeapply.hold_the_engine`, which scales workloads down: both
     run before any manifest is applied.
     """
 
@@ -325,9 +313,9 @@ class Render(UnitTargets, AttrCommand):
             raise SystemExit(1)
         if spec_dir is not None:
             # stderr: stdout is the YAML.
-            await _check_schemas(
+            await schemagate.check_schemas(
                 cast("list[dict[str, Any]]", manifests),
-                lambda catalog: _load_spec(catalog, spec_dir),
+                lambda catalog: schemagate.load_spec(catalog, spec_dir),
                 stream=sys.stderr,
             )
         if self.package_placeholders:
@@ -545,7 +533,7 @@ class CachePushCommand(AttrCommand):
             if cache is None:
                 await _push_ekn_cache(self.file, self.flake, self.attr, allow_failure=self.cache_allow_failure)
             else:
-                await _push_cache_config(cache, allow_failure=self.cache_allow_failure)
+                await cachepush.push_cache_config(cache, allow_failure=self.cache_allow_failure)
 
 
 class Commit(AttrCommand):
@@ -626,144 +614,7 @@ async def _push_ekn_cache(file: _Path | None, flake: str | None, attr: str | Non
         _report_nix_error(exc)
     except ValidationError as exc:
         _report_validation_error("cache config", exc)
-    await _push_cache_config(cfg, allow_failure=allow_failure)
-
-
-async def _push_cache_config(cfg: CacheConfigResult, *, allow_failure: bool) -> None:
-    """Push `cfg.cache_paths` to every `ekn.cacheTo` destination."""
-    if not cfg.cache_to:
-        _log.info("ekn.cacheTo is null -- skipping the cache push")
-        return
-    if not cfg.cache_paths:
-        _log.info("the manifests name no store paths -- skipping the cache push")
-        return
-    _log.info(f"the manifests name {len(cfg.cache_paths)} store path(s)")
-
-    # Every destination, because a path that reached only some of the stores
-    # that need it is the case `ekn.cacheTo` accepts a list to avoid.
-    for cache_to in cfg.cache_to:
-        await _push_one_cache(
-            cfg.cache_paths,
-            cache_to,
-            timeout_sec=cfg.cache_timeout_sec,
-            allow_failure=allow_failure,
-            accept_new_host_keys=cfg.cache_accept_new_host_keys,
-        )
-
-
-async def _run_pre_apply(
-    cfg: KubeApplyConfigResult,
-    *,
-    target: str | None,
-    cache_push: bool = True,
-    cache_allow_failure: bool = False,
-) -> None:
-    """Run `ekn.preApplyCommand`, and stop the apply if it fails.
-
-    **The manifest is the objects this apply sends, not the whole instance.**
-    A `--target` slice is the slice and a seeded Secret carries its resolved
-    value, so a hook reading store paths out of it sees what is about to be
-    applied rather than what the configuration describes. Issue #5.
-
-    **A non-zero exit always aborts.** A hook that pushes a closure and
-    fails, ignored, leaves a cluster pointed at store paths nothing it can
-    reach holds -- which is the bug this hook is usually written to avoid.
-    So there is no `--pre-apply-allow-failure`: the hook decides what it
-    tolerates, and `ekn` tells it what the deploy tolerates through
-    `EKN_CACHE_ALLOW_FAILURE` and `EKN_CACHE_PUSH`. A hook that wants to be
-    advisory exits 0 itself.
-    """
-    command = cfg.pre_apply_command
-    if command is None:
-        return
-
-    with tempfile.TemporaryDirectory(prefix="ekn-preapply-") as tmp:
-        manifest = _Path(tmp) / "manifest.json"
-        manifest.write_text(json.dumps({"apiVersion": "v1", "kind": "List", "items": cfg.objects}, indent=2))
-        env = {
-            **os.environ,
-            "EKN_MANIFEST": str(manifest),
-            "EKN_ENVIRONMENT": cfg.environment,
-            "EKN_TARGET": target or "",
-            # What the deploy around it tolerates, so the script can match
-            # it. `1`/`0` rather than `true`/`false`: `[ "$X" = 1 ]` in a
-            # POSIX shell needs no case handling.
-            "EKN_CACHE_PUSH": "1" if cache_push else "0",
-            "EKN_CACHE_ALLOW_FAILURE": "1" if cache_allow_failure else "0",
-        }
-        _log.info(f"running ekn.preApplyCommand: {command}")
-        with timed_stage("kubeapply: preApplyCommand"):
-            # The hook's own output goes to this terminal; see `_git_push`.
-            completed = await anyio.run_process(
-                [command, str(manifest)],
-                stdout=None,
-                stderr=None,
-                env=env,
-                check=False,
-            )
-            rc = completed.returncode
-    if rc != 0:
-        _log.error(f"ekn.preApplyCommand exited {rc} -- nothing has been applied")
-        raise SystemExit(1)
-
-
-def _with_ssh_hint(message: str, hint: str | None) -> str:
-    return message if hint is None else f"{message}\n{hint}"
-
-
-async def _push_one_cache(
-    cache_paths: list[str],
-    cache_to: str,
-    *,
-    timeout_sec: float | None,
-    allow_failure: bool,
-    accept_new_host_keys: bool = True,
-) -> None:
-    """One destination of `ekn.cacheTo`. See `_push_ekn_cache`."""
-    if timeout_sec is not None:
-        _log.info(f"pushing {len(cache_paths)} path(s) to {cache_to} (up to {timeout_sec:g}s)")
-
-    try:
-        await push_closure_to_store(
-            cache_paths,
-            cache_to,
-            timeout_sec=timeout_sec,
-            accept_new_host_keys=accept_new_host_keys,
-        )
-    except UnrealisedPathsError as exc:
-        # Not covered by `--cache-allow-failure`. That flag decides what to
-        # do about a destination this machine could not reach; this is a
-        # configuration that cannot push what the apply needs, and
-        # continuing would put the failure on a node an hour later.
-        _log.error(str(exc))
-        raise SystemExit(1) from exc
-    except NixError as exc:
-        # Before the report, not after: `_report_nix_error` exits, and Nix's
-        # own `failed to start SSH connection to '<host>'` is the message
-        # this exists to explain. Issue #18.
-        detail = _with_ssh_hint(str(exc), await ssh_failure_hint(cache_to))
-        if allow_failure:
-            _log.warning(f"cache push to {cache_to} failed, continuing anyway (--cache-allow-failure)\n{detail}")
-            return
-        _log.error(detail)
-        raise SystemExit(1) from exc
-    except TimeoutError:
-        # A timeout is a failure of the push like any other, so
-        # `--cache-allow-failure` covers it too. Said with the setting's
-        # name, because the reason a deploy stopped here is a number
-        # somebody chose and can change.
-        reason = _with_ssh_hint(
-            f"cache push to {cache_to} did not finish within "
-            f"ekn.cacheTimeoutSec ({timeout_sec:g}s). The host may be "
-            f"routed but not listening, which ssh waits out in silence.",
-            await ssh_failure_hint(cache_to),
-        )
-        if allow_failure:
-            _log.warning(f"{reason} Continuing anyway (--cache-allow-failure).")
-            return
-        _log.error(reason)
-        raise SystemExit(1) from None
-    _log.info(f"pushed {len(cache_paths)} path(s) to {cache_to}")
+    await cachepush.push_cache_config(cfg, allow_failure=allow_failure)
 
 
 class Validate(AttrCommand):
@@ -806,98 +657,11 @@ class Validate(AttrCommand):
                 raise SystemExit(1) from exc
 
             spec_dir = c.validation.openapi_spec
-            await _check_schemas(
-                await load_manifest_objects(manifest_path), lambda catalog: _load_spec(catalog, spec_dir)
+            await schemagate.check_schemas(
+                await load_manifest_objects(manifest_path), lambda catalog: schemagate.load_spec(catalog, spec_dir)
             )
 
             _log.info("Your manifests are as valid as they can be against Kubernetes %s", c.kubernetes.package.version)
-
-
-def _report_schemas(
-    report: Report,
-    policies: PolicyResult,
-    catalog: Catalog,
-    *,
-    seconds: dict[str, float],
-    stream: TextIO = sys.stdout,
-) -> None:
-    """Print *report* and *policies*, violations to *stream*, then exit 1 if
-    either holds one."""
-    for gvk, origin in sorted(catalog.overridden.items()):
-        _log.debug("a rendered CRD replaces the schema", kind=str(gvk), replaced=origin.value)
-    if catalog.overridden:
-        _log.info("rendered CRDs replace other sources' schemas", kinds=len(catalog.overridden))
-    for ref in sorted(set(report.unknown)):
-        _log.warning("no schema for this kind; not checked", object=str(ref))
-    stream.writelines(f"{violation}\n" for violation in report.violations)
-    stream.writelines(f"{violation}\n" for violation in policies.violations)
-    for violation in policies.warnings:
-        _log.warning("admission policy warns", violation=str(violation))
-    checked = {origin.value: count for origin, count in report.checked.items()}
-    if report.cel.evaluated or report.cel.skipped:
-        _log.info("CEL rules", evaluated=report.cel.evaluated, skipped=dict(report.cel.skipped.most_common()))
-    if policies.admitted or policies.skipped or policies.undecided:
-        _log.info(
-            "admission policies",
-            objects=policies.admitted,
-            evaluated=policies.evaluated,
-            skipped=dict(policies.skipped.most_common()),
-            undecided=dict(policies.undecided.most_common()),
-        )
-    violations = len(report.violations) + len(policies.violations)
-    if violations:
-        _log.error("schema check failed", violations=violations, checked=checked, seconds=seconds)
-        raise SystemExit(1)
-    _log.info("schema check passed", checked=checked, unchecked=len(report.unknown), seconds=seconds)
-
-
-async def _check_schemas(
-    objects: list[dict[str, Any]],
-    load: Callable[[Catalog], Awaitable[None]],
-    *,
-    stream: TextIO = sys.stdout,
-) -> None:
-    """Check *objects* against the rendered CRDs plus what *load* adds, and report.
-
-    Timed always, not behind EKN_TIMING: it runs before every apply, so its
-    cost is a number an operator should see. `load` is reading and converting
-    schemas; `check` includes compiling each kind's validator on first use.
-    """
-    started = time.monotonic()
-    catalog = Catalog()
-    add_rendered_crds(catalog, objects)
-    await load(catalog)
-    loaded = time.monotonic()
-    report = check(objects, catalog)
-    checked = time.monotonic()
-    policies = check_policies(objects, catalog)
-    seconds = {
-        "load": round(loaded - started, 3),
-        "check": round(checked - loaded, 3),
-        "policies": round(time.monotonic() - checked, 3),
-    }
-    _report_schemas(report, policies, catalog, seconds=seconds, stream=stream)
-
-
-async def _load_spec(catalog: Catalog, spec_dir: str) -> None:
-    files = await load_spec_dir(catalog, spec_dir)
-    _log.info("read the pinned OpenAPI spec", group_versions=files)
-
-
-async def _check_schemas_live(api: kr8s.asyncio.Api, cluster: str, objects: list[dict[str, Any]]) -> None:
-    """Check *objects* against the cluster's own OpenAPI v3 and the rendered CRDs."""
-
-    async def load(catalog: Catalog) -> None:
-        await _load_server(catalog, api, cluster)
-
-    await _check_schemas(objects, load)
-
-
-async def _load_server(catalog: Catalog, api: kr8s.asyncio.Api, cluster: str) -> None:
-    files = await load_server(catalog, api, cluster)
-    _log.info("read the cluster's OpenAPI v3", group_versions=files, cluster=cluster)
-    installed = await load_installed(catalog, api)
-    _log.info("read the cluster's admission policies and namespaces", objects=installed)
 
 
 class SchemaCheck(FencedCommand):
@@ -925,11 +689,11 @@ class SchemaCheck(FencedCommand):
 
         async def load(catalog: Catalog) -> None:
             if self.offline:
-                await _load_spec(catalog, cfg.openapi_spec)
+                await schemagate.load_spec(catalog, cfg.openapi_spec)
             elif cfg.environment is not None:
                 await self._load_live(catalog, objects, cfg, cfg.environment)
 
-        await _check_schemas(objects, load)
+        await schemagate.check_schemas(objects, load)
 
     async def _load_live(
         self,
@@ -944,7 +708,7 @@ class SchemaCheck(FencedCommand):
             uid = await clusterfence.require(
                 api, declared, environment=environment, override=self.i_dont_know_which_cluster_this_is
             )
-            await _load_server(catalog, api, uid or declared or "unidentified")
+            await schemagate.load_server(catalog, api, uid or declared or "unidentified")
         except (httpx.TransportError, OSError, ValueError) as exc:
             # A cluster that cannot be reached is the case yannh exists for.
             # One that answers with the wrong uid already raised SystemExit.
@@ -959,7 +723,7 @@ class SchemaCheck(FencedCommand):
             # After yannh, which outranks it: the pinned spec fills only what
             # yannh lacks -- CustomResourceDefinition itself, and the ObjectMeta
             # a custom resource's metadata is checked against.
-            await _load_spec(catalog, cfg.openapi_spec)
+            await schemagate.load_spec(catalog, cfg.openapi_spec)
 
 
 class SchemaCheckManifest(Command):
@@ -977,30 +741,7 @@ class SchemaCheckManifest(Command):
     async def run(self) -> None:
         objects = await load_manifest_objects(str(self.manifest_file))
         spec_dir = str(self.spec_dir)
-        await _check_schemas(objects, lambda catalog: _load_spec(catalog, spec_dir))
-
-
-async def _check_tofu_schema(name: str, config_file: str, schema_file: str, *, stream: TextIO = sys.stdout) -> bool:
-    """Check one `config.tf.json` against its unit's JSON Schema, and report."""
-    started = time.monotonic()
-    config = json.loads(await Path(config_file).read_text())
-    schema = json.loads(await Path(schema_file).read_text())
-    violations = tofu_schema_check(config, schema)
-    seconds = round(time.monotonic() - started, 3)
-    stream.writelines(f"{name}: {violation}\n" for violation in violations)
-    if violations:
-        _log.error("tofu schema check failed", unit=name, violations=len(violations), seconds=seconds)
-        return False
-    _log.info("tofu schema check passed", unit=name, seconds=seconds)
-    return True
-
-
-async def _check_tofu_units(units: list[TofuUnit]) -> None:
-    results = [
-        await _check_tofu_schema(unit.name, f"{unit.config_file}/config.tf.json", unit.json_schema) for unit in units
-    ]
-    if not all(results):
-        raise SystemExit(1)
+        await schemagate.check_schemas(objects, lambda catalog: schemagate.load_spec(catalog, spec_dir))
 
 
 class TofuJsonSchema(Command):
@@ -1040,7 +781,7 @@ class TofuSchemaCheckFile(Command):
     schema: _Path = opt(required=True, help="The unit's `tofu.jsonSchema`.")
 
     async def run(self) -> None:
-        if not await _check_tofu_schema("config.tf.json", str(self.config_file), str(self.schema)):
+        if not await schemagate.check_tofu_schema("config.tf.json", str(self.config_file), str(self.schema)):
             raise SystemExit(1)
 
 
@@ -1090,7 +831,7 @@ class Deploy(CachePushCommand, Commit):
             _report_nix_error(exc)
         except ValidationError as exc:
             _report_validation_error("tofu units", exc)
-        await _check_tofu_units(units)
+        await schemagate.check_tofu_units(units)
 
     async def run(self) -> None:
         with verbose_session(self.verbosity, print_build_logs=self.print_build_logs):
@@ -1220,429 +961,6 @@ class Rollback(AttrCommand):
         await try_jj_status(".")
 
 
-@dataclass(frozen=True)
-class _ConvergeOptions:
-    """The `--converge` knobs, passed as one object.
-
-    Grouped so `_apply_groups` does not grow four more parameters for a mode
-    that either is on or is not.
-    """
-
-    enabled: bool = False
-    concurrency: int = DEFAULT_CONCURRENCY
-    settle_seconds: float = DEFAULT_SETTLE_SECONDS
-    wait_seconds: float = DEFAULT_WAIT_SECONDS
-    allow_recreate: bool = False
-
-
-async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` takes, for the same apply
-    group: ApplyGroup,
-    objects: list[dict[str, Any]],
-    *,
-    api: kr8s.asyncio.Api,
-    cfg: KubeApplyConfigResult,
-    options: _ConvergeOptions,
-    prune: bool,
-    protect: set[ObjectKey],
-    unit_managers: Mapping[str, str] | None,
-    cache: fastcache.ApplyCache | None = None,
-    ready_seconds: float = DEFAULT_READY_SECONDS,
-) -> None:
-    """One group, converged rather than applied in barriers.
-
-    Exits non-zero on any object that did not converge. A converging run that
-    ended with failures and exited 0 would be worse than the aborting apply
-    it replaces: the failures are *reported*, so the run looks like it said
-    something, and a `&&` chain carries on regardless.
-
-    **The prune runs only after everything converged**, and that ordering is
-    the whole safety of it. Pruning deletes what this generation does not
-    contain, and an object that failed to apply is indistinguishable from one
-    the configuration dropped if you only look at the cluster.
-    """
-    report, desired = await converge_direct(
-        objects,
-        api=api,
-        environment=cfg.environment,
-        resource_priority=cfg.resource_priority,
-        field_manager=group.field_manager,
-        concurrency=options.concurrency,
-        settle_seconds=options.settle_seconds,
-        wait_seconds=options.wait_seconds,
-        ready_seconds=ready_seconds,
-        allow_recreate=options.allow_recreate,
-        unit_managers=unit_managers,
-        cache=cache,
-    )
-    report_failures(report)
-    if not report.ok:
-        scope = "instance" if group.unit is None else f"unit {group.unit}"
-        raise SystemExit(
-            f"{len(report.failures)} object(s) did not converge in this {scope}"
-            + (". Nothing was pruned: a failed apply and a removed object look the same to a prune." if prune else "")
-        )
-    if prune:
-        await prune_generation(
-            api,
-            desired=desired,
-            environment=cfg.environment,
-            unit=group.unit,
-            hand_applied=cfg.hand_applied_units or (),
-            declared_units=cfg.declared_units,
-            prune_kinds=cfg.api_mappings,
-            protect=protect,
-            delivery_managers={*DELIVERY_MANAGERS, group.field_manager},
-        )
-
-
-@contextlib.asynccontextmanager
-async def _engine_paused(
-    workloads: list[enginepause.Workload],
-    *,
-    api: kr8s.asyncio.Api,
-) -> AsyncIterator[set[ObjectKey]]:
-    """Stop the engine for the body, and start it again whatever happens.
-
-    Yields the object keys the body must neither apply nor prune. See
-    `enginepause.without_pause_targets` for why both.
-
-    **The resume is in a `finally`, and an exception during it is chained
-    rather than swallowed.** The apply failing and the engine staying down
-    are different problems with different urgencies, and a run that reports
-    only the first leaves a cluster with no reconciler and nobody watching.
-    """
-    paused = await enginepause.pause(workloads, api=api)
-    try:
-        yield enginepause.object_keys(workloads)
-    finally:
-        failed = await enginepause.resume(paused, api=api)
-        if failed:
-            _log.error(enginepause.resume_reminder(paused))
-            listed = "\n".join(f"  {entry}" for entry in failed)
-            msg = f"the GitOps engine was not fully resumed:\n{listed}"
-            raise EngineNotResumedError(msg)
-
-
-async def _hold_the_engine(
-    cfg: KubeApplyConfigResult,
-    *,
-    api: kr8s.asyncio.Api,
-    stack: contextlib.AsyncExitStack,
-) -> set[ObjectKey]:
-    """Pause the engine for the rest of the command, and say what it holds.
-
-    Refuses when the configuration names no engine. An apply that believes
-    the engine is stopped while it is running is the state `--pause-engine`
-    exists to avoid, so the empty case must not look like success.
-    """
-    if not cfg.engine_pause:
-        raise SystemExit(
-            "--pause-engine, but this configuration names no engine to pause.\n"
-            "Set deployment.engine.pause to the workloads holding cluster-wide write "
-            "permission -- for a stock ArgoCD that is the application controller alone.\n"
-            "Refusing rather than pausing nothing, because an apply that believes the "
-            "engine is stopped while it is running is the state this flag exists to avoid."
-        )
-    workloads = [enginepause.Workload(namespace=w.namespace, name=w.name, kind=w.kind) for w in cfg.engine_pause]
-    return await stack.enter_async_context(_engine_paused(workloads, api=api))
-
-
-class EngineNotResumedError(RuntimeError):
-    """The apply finished and the engine is still scaled to zero.
-
-    Its own type because it must not read as an apply failure: the apply may
-    well have succeeded, and what needs attention is the cluster having no
-    reconciler.
-    """
-
-
-async def _apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn kubeapply` exposes as a flag
-    cfg: KubeApplyConfigResult,
-    *,
-    api: kr8s.asyncio.Api,
-    prune: bool,
-    cluster: str | None = None,
-    converge: _ConvergeOptions | None = None,
-    held_by_engine_pause: set[ObjectKey] | None = None,
-    assume_unchanged: bool = False,
-    ready_seconds: float = DEFAULT_READY_SECONDS,
-) -> None:
-    """Decrypt and seed-resolve every group, then apply them in order.
-
-    Two passes, deliberately. A missing seed variable has to abort the whole
-    run rather than leave a cluster half bootstrapped, and with `--target`
-    pulling a dependency's objects in, "half" now means a dependency applied
-    and the unit that needs it not. A seed already in the cluster with its
-    variable unset is applied with the value the cluster already holds, so its
-    other fields still reconcile -- see `seeds.resolve`.
-
-    Split out of `KubeApply.run` to keep that method under the complexity
-    limit.
-    """
-    whole_instance = any(group.unit is None for group in cfg.groups)
-    if prune and whole_instance and cfg.hand_applied_units is None:
-        raise SystemExit(
-            "refusing a whole-instance --prune: this configuration does not offer "
-            "deployment.handAppliedUnits, so the units that must not be pruned are unknown.\n"
-            "That list is what keeps the prune away from a bootstrap unit's objects -- "
-            "ArgoCD, the CNI -- which carry the environment label but are never in a "
-            "whole-instance apply's desired set.\n"
-            "Update easykubenix, or apply a single unit with --target <name> --prune."
-        )
-
-    prepared: list[tuple[ApplyGroup, seeds.SeedPlan]] = []
-    try:
-        for group in cfg.groups:
-            decrypted = [await maybe_decrypt(obj) for obj in group.objects]
-            prepared.append((group, await seeds.resolve(decrypted, api=api)))
-    except seeds.MissingVariablesError as exc:
-        raise SystemExit(str(exc)) from exc
-    for _group, plan in prepared:
-        seeds.report(plan.actions)
-
-    held = held_by_engine_pause or set()
-    # Only while the engine is stopped. A whole-instance apply otherwise
-    # writes everything as its own manager, which keeps conflict detection
-    # for a run that happens again -- and a full deploy standing in for a
-    # paused engine is not one of those. See `apply.field_manager_for`.
-    unit_managers = cfg.unit_field_managers if held_by_engine_pause is not None else None
-
-    # After seed resolution and before the first apply. A seed rewrites an
-    # object's data, so checking earlier would assert paths this run is not
-    # the one sending -- and checking later would be checking after the
-    # damage.
-    if cfg.assert_cached:
-        sending = [spec for _group, plan in prepared for spec in plan.objects if object_key(spec) not in held]
-        try:
-            await storecheck.assert_fetchable(
-                storecheck.store_paths_in(sending),
-                substituters=cfg.assert_cached,
-                trusted_keys=cfg.assert_cached_keys,
-                resign=storecheck.resend_unsigned,
-            )
-        except (storecheck.StorePathsUnavailableError, storecheck.NoSubstitutersError) as exc:
-            raise SystemExit(str(exc)) from exc
-
-    cache = await _open_apply_cache(
-        api,
-        environment=cfg.environment,
-        kinds=_kinds_of(prepared),
-        # The fence already read it. `None` here is a caller that has none --
-        # no fenced command -- and `open_cache` reads it itself.
-        cluster=cluster,
-        assume_unchanged=assume_unchanged,
-        never_record=_uncacheable(cfg),
-        engine_managers=_engine_managers(cfg),
-    )
-    try:
-        await _apply_prepared(
-            prepared,
-            cfg=cfg,
-            api=api,
-            prune=prune,
-            converge=converge,
-            held=held,
-            unit_managers=unit_managers,
-            cache=cache,
-            ready_seconds=ready_seconds,
-        )
-    finally:
-        if cache is not None:
-            cache.save()
-            _report_cache(cache, assume_unchanged=assume_unchanged)
-
-
-def _report_cache(cache: fastcache.ApplyCache, *, assume_unchanged: bool) -> None:
-    """What the cache did, in one line, for both apply commands.
-
-    `assume_unchanged` is on it because without it `skipped=0` has two
-    readings and the operator cannot tell them apart: everything changed, or
-    the flag was never passed. Reported after a full apply of 1235 objects
-    took an apiserver to 4 GB and the `skipped=0` in the log said nothing
-    about why.
-
-    The sweep's own size goes here rather than in `livestate`, which logs it
-    at DEBUG -- and `main` fixes the level at INFO, so nothing reads that.
-    This line is where somebody looks for it anyway.
-
-    `cold` is how many of the skips were decided by the rendered hash rather
-    than by a record of this machine's own. It is most of them on a first run
-    and zero on a settled one, which is the difference between "the cache
-    worked" and "the cache was empty and the annotation carried it".
-    """
-    swept = {"swept": len(cache.live), "kinds": cache.swept_kinds, "cold": cache.cold} if cache.live is not None else {}
-    _log.info(
-        "apply cache",
-        skipped=cache.skipped,
-        recorded=cache.recorded,
-        assume_unchanged=assume_unchanged,
-        **swept,
-        path=str(cache.path),
-    )
-
-
-async def _open_apply_cache(  # noqa: PLR0913 -- one cache, and each argument is a different thing it must not get wrong
-    api: kr8s.asyncio.Api,
-    *,
-    environment: str,
-    kinds: set[tuple[str, str]],
-    cluster: str | None = None,
-    assume_unchanged: bool = False,
-    never_record: set[ObjectKey] | None = None,
-    engine_managers: set[str] | None = None,
-) -> fastcache.ApplyCache | None:
-    """The record of what this machine applied, and what the cluster holds now.
-
-    The sweep runs only under `--assume-unchanged`, because it is the only
-    thing that reads it: an ordinary apply sends every object regardless and
-    would pay one LIST per kind for an answer it never asks for.
-    """
-    cache = await fastcache.open_cache(
-        api,
-        environment=environment,
-        cluster=cluster,
-        assume_unchanged=assume_unchanged,
-        never_record=never_record or set(),
-        engine_managers=engine_managers or set(),
-    )
-    if cache is None or not assume_unchanged:
-        return cache
-    cache.swept_kinds = len(kinds)
-    cache.live = await livestate.sweep(
-        api,
-        kinds,
-        # Everything `ekn` applies carries it, so an object without it is not
-        # one this cache has an entry for. It narrows the sweep to this
-        # environment on a cluster that holds several.
-        selector=f"{ENVIRONMENT_LABEL}={environment}",
-    )
-    if not cache.primed():
-        _log.info(
-            "--assume-unchanged: nothing recorded for this environment yet, so this run applies "
-            "everything and records where each object landed. Later runs skip what nothing has written.",
-            cache=str(cache.path),
-        )
-    return cache
-
-
-def _kinds_of(prepared: list[tuple[ApplyGroup, seeds.SeedPlan]]) -> set[tuple[str, str]]:
-    """Every `(kind, apiVersion)` this run could skip an object of.
-
-    The sweep's scope, and deliberately not `kubernetes.apiMappings`: a prune
-    scans every kind the configuration knows, because a removed object is one
-    this run does not mention. A skip is only ever about an object this run
-    does mention.
-    """
-    return {
-        (str(spec.get("kind")), str(spec.get("apiVersion", "v1"))) for _group, plan in prepared for spec in plan.objects
-    }
-
-
-def _engine_managers(cfg: KubeApplyConfigResult) -> set[str]:
-    """Who else is expected to own fields on this configuration's objects.
-
-    Not a new option: `deployment.units.<name>.fieldManager` already names
-    "the controller that takes the objects over afterwards", which is exactly
-    the question, and a unit that names none inherits `deployment.fieldManager`.
-
-    The two constants are not optional. `kube-controller-manager` owns fields
-    on a Deployment and `kube-apiserver` on a CustomResourceDefinition, on
-    every real cluster and by design -- and CRDs are where a cold run's whole
-    cost lives, so leaving them out would make the one case this exists for
-    unskippable.
-
-    It only ever loosens `livestate.skippable`, which is why it can be derived
-    rather than declared: too narrow costs speed, never correctness.
-    """
-    return {*cfg.unit_field_managers.values(), "kube-controller-manager", "kube-apiserver"}
-
-
-def _uncacheable_objects(objects: Iterable[dict[str, Any]]) -> set[ObjectKey]:
-    """Objects `fastcache` must never write a digest for.
-
-    A SOPS-encrypted object and a seeded one both carry a value that is not in
-    git, and the rest of the manifest is. So a digest of what was sent is a
-    brute-force oracle for that one field, and the cheap answer is to send
-    these every time -- there are tens of them, not hundreds.
-
-    **The manifest as rendered, before decryption and before seed
-    resolution.** Both steps remove the marker that says which object this is
-    about, so the same set computed one step later is empty and says nothing.
-    """
-    return {object_key(obj) for obj in objects if isinstance(obj.get("sops"), dict) or seeds.is_seeded(obj)}
-
-
-def _uncacheable(cfg: KubeApplyConfigResult) -> set[ObjectKey]:
-    """`_uncacheable_objects` over every group's rendered manifest."""
-    return _uncacheable_objects(obj for group in cfg.groups for obj in group.objects)
-
-
-async def _apply_prepared(  # noqa: PLR0913 -- the state `_apply_groups` built, handed on whole
-    prepared: list[tuple[ApplyGroup, seeds.SeedPlan]],
-    *,
-    cfg: KubeApplyConfigResult,
-    api: kr8s.asyncio.Api,
-    prune: bool,
-    converge: _ConvergeOptions | None,
-    held: set[ObjectKey],
-    unit_managers: Mapping[str, str] | None,
-    cache: fastcache.ApplyCache | None,
-    ready_seconds: float,
-) -> None:
-    """Apply each prepared group, in order.
-
-    Split from `_apply_groups` so the cache is saved in one `finally` around
-    the whole loop, rather than per group.
-    """
-    for group, plan in prepared:
-        # Both halves, and neither is safe alone. Applying a paused workload
-        # re-applies its replica count and wakes the engine mid-apply;
-        # skipping it without protecting it makes it absent from the desired
-        # set, which a prune answers with a delete. See
-        # `enginepause.without_pause_targets`.
-        objects = [spec for spec in plan.objects if object_key(spec) not in held]
-        protected = plan.protected | held
-        if converge is not None and converge.enabled:
-            await _converge_group(
-                group,
-                objects,
-                api=api,
-                cfg=cfg,
-                options=converge,
-                prune=prune and group.prunable,
-                protect=protected,
-                unit_managers=unit_managers,
-                cache=cache,
-                ready_seconds=ready_seconds,
-            )
-            continue
-        await apply_and_prune(
-            objects,
-            api=api,
-            environment=cfg.environment,
-            unit=group.unit,
-            field_manager=group.field_manager,
-            resource_priority=cfg.resource_priority,
-            hand_applied=cfg.hand_applied_units or (),
-            declared_units=cfg.declared_units,
-            # Every kind the configuration knows, so a prune finds the objects
-            # of a component removed from it. Without this the scan covers
-            # only kinds this apply still touches, which is precisely the set
-            # a removal empties.
-            prune_kinds=cfg.api_mappings,
-            # A dependency's objects are applied, not pruned: a `--prune`
-            # that deletes in a scope nobody asked about is a surprise. See
-            # `ApplyGroup.prunable`.
-            prune=prune and group.prunable,
-            # A seed whose variable is unset is not ours to delete, and nor is
-            # a workload this run has scaled to zero. See `SeedPlan.protected`
-            # and `enginepause`.
-            protect=protected,
-            cache=cache,
-            ready_seconds=ready_seconds,
-        )
-
-
 # Both bases, because this command is both things and each says a different
 # one: it pushes `ekn.cacheTo` before it acts, and it reaches a real cluster.
 # `Command.__init_subclass__` walks `__mro__`, so options from both are
@@ -1757,7 +1075,7 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
         except ValueError as exc:
             _log.error(str(exc))
             raise SystemExit(1) from exc
-        await _check_tofu_units(units)
+        await schemagate.check_tofu_units(units)
 
     async def _kubeconfig(self, stack: contextlib.AsyncExitStack) -> str | None:
         """The kubeconfig this apply uses, or None for the ambient one.
@@ -1838,7 +1156,7 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
         # Before the push, not only before the apply. The hook exists for a
         # path `ekn.cacheTo` cannot place, so it has to be able to repair
         # what the push depends on. Issue #5.
-        await _run_pre_apply(
+        await kubeapply.run_pre_apply(
             cfg,
             target=",".join(self.targets) or None,
             cache_push=self.cache_push,
@@ -1860,24 +1178,24 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
             kubeconfig = await self._kubeconfig(stack)
             api = await kr8s.asyncio.api(kubeconfig=kubeconfig)
             # Above `ensure_age_identities`, which creates a Namespace and a
-            # Secret, and above `_hold_the_engine`, which scales workloads
+            # Secret, and above `kubeapply.hold_the_engine`, which scales workloads
             # down. Both write before a single manifest is applied, so a
             # fence below them is a fence after the damage.
             cluster = await self._fence(api, cfg)
             # Below the fence, which picks the cache, and above the first write.
             if not self.skip_schema_check:
-                await _check_schemas_live(api, cluster or "unidentified", cfg.objects)
+                await schemagate.check_schemas_live(api, cluster or "unidentified", cfg.objects)
             if cfg.sops_age_identities:
                 await ensure_age_identities(cfg.sops_age_identities, api=api)
-            held = await _hold_the_engine(cfg, api=api, stack=stack) if self.pause_engine else set()
+            held = await kubeapply.hold_the_engine(cfg, api=api, stack=stack) if self.pause_engine else set()
             try:
-                await _apply_groups(
+                await kubeapply.apply_groups(
                     cfg,
                     api=api,
                     prune=self.prune,
                     cluster=cluster,
                     held_by_engine_pause=held,
-                    converge=_ConvergeOptions(
+                    converge=kubeapply.ConvergeOptions(
                         enabled=self.converge,
                         concurrency=self.concurrency,
                         settle_seconds=self.settle_seconds,
@@ -1930,7 +1248,7 @@ class _TofuCommand(AttrCommand):
             # Every unit before the first `tofu init`: a backend such as
             # `kubernetes` needs its cluster to answer before init succeeds,
             # and this needs nothing.
-            await _check_tofu_units(units)
+            await schemagate.check_tofu_units(units)
         return units
 
     async def _warn_orphans(self) -> None:
@@ -2452,7 +1770,7 @@ class ApplyManifest(Command):
         objects = await prepare_validation_objects(str(self.manifest_file), novalidate_keys)
         api = await kr8s.asyncio.api()
         cache = (
-            await _open_apply_cache(
+            await kubeapply.open_apply_cache(
                 api,
                 environment=self.environment,
                 kinds={(str(spec.get("kind")), str(spec.get("apiVersion", "v1"))) for spec in objects},
@@ -2460,7 +1778,7 @@ class ApplyManifest(Command):
                 # From the file, not from `objects`: these are the objects
                 # this cache must never hold a digest of, and the `sops:`
                 # block that says so is gone by the time `objects` exists.
-                never_record=_uncacheable_objects(await load_manifest_objects(str(self.manifest_file))),
+                never_record=kubeapply.uncacheable_objects(await load_manifest_objects(str(self.manifest_file))),
             )
             if self.assume_unchanged
             else None
@@ -2484,7 +1802,7 @@ class ApplyManifest(Command):
         finally:
             if cache is not None:
                 cache.save()
-                _report_cache(cache, assume_unchanged=self.assume_unchanged)
+                kubeapply.report_cache(cache, assume_unchanged=self.assume_unchanged)
 
     async def _converge(
         self,

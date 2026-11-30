@@ -14,7 +14,7 @@ from typing import Any
 import kr8s.asyncio
 import pytest
 
-from ekn import cli
+from ekn import cachepush, cli, kubeapply
 from ekn.eval import CacheConfigResult, KubeApplyConfigResult
 
 CACHE = CacheConfigResult(cache_to=["ssh-ng://cache"], cache_paths=["/nix/store/" + "a" * 32 + "-source"])
@@ -56,8 +56,8 @@ async def test_the_push_is_the_applied_evaluations(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(cli, "evaluate_kubeapply_config", evaluate)
     monkeypatch.setattr(cli, "evaluate_cache_config", evaluate_again)
-    monkeypatch.setattr(cli, "_push_cache_config", push)
-    monkeypatch.setattr(cli, "_run_pre_apply", nothing)
+    monkeypatch.setattr(cachepush, "push_cache_config", push)
+    monkeypatch.setattr(kubeapply, "run_pre_apply", nothing)
     monkeypatch.setattr(kr8s.asyncio, "api", api)
 
     with pytest.raises(StopError):

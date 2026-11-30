@@ -3,7 +3,7 @@
 
 Not whether it refuses -- `test_clusterfence.py` covers that -- but whether it
 refuses *in time*. `ensure_age_identities` creates a Namespace and a Secret,
-and `_hold_the_engine` scales Deployments and StatefulSets down. Both run
+and `hold_the_engine` scales Deployments and StatefulSets down. Both run
 before a single manifest is applied, so a fence below either of them is a
 fence after the damage.
 
@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import kr8s.asyncio
 import pytest
 
-from ekn import cli, clusterfence
+from ekn import cli, clusterfence, kubeapply, schemagate
 from ekn.eval import KubeApplyConfigResult
 
 if TYPE_CHECKING:
@@ -91,10 +91,10 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> Wire:
         monkeypatch.setattr(cli, "evaluate_kubeapply_config", evaluate)
         monkeypatch.setattr(kr8s.asyncio, "api", api)
         monkeypatch.setattr(cli, "ensure_age_identities", identities)
-        monkeypatch.setattr(cli, "_hold_the_engine", hold)
-        monkeypatch.setattr(cli, "_apply_groups", apply_groups)
-        monkeypatch.setattr(cli, "_run_pre_apply", nothing)
-        monkeypatch.setattr(cli, "_check_schemas_live", _schema_check(calls, fail=schemas_fail))
+        monkeypatch.setattr(kubeapply, "hold_the_engine", hold)
+        monkeypatch.setattr(kubeapply, "apply_groups", apply_groups)
+        monkeypatch.setattr(kubeapply, "run_pre_apply", nothing)
+        monkeypatch.setattr(schemagate, "check_schemas_live", _schema_check(calls, fail=schemas_fail))
         monkeypatch.setattr(clusterfence, "read_cluster_id", read_cluster_id)
         monkeypatch.setattr(cli.KubeApply, "push_cache", nothing)
         return calls

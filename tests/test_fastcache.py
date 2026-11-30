@@ -532,13 +532,13 @@ class TestTheCredentialRuleOnEveryPath:
     }
 
     async def test_the_manifest_file_names_them_before_decryption(self, tmp_path: Path) -> None:
-        from ekn.cli import _uncacheable_objects
+        from ekn.kubeapply import uncacheable_objects
         from ekn.validation import load_manifest_objects
 
         path = tmp_path / "manifests.json"
         path.write_text(json.dumps([self.ENCRYPTED, manifest()]))
 
-        from_file = _uncacheable_objects(await load_manifest_objects(str(path)))
+        from_file = uncacheable_objects(await load_manifest_objects(str(path)))
 
         assert from_file == {ObjectKey("default", "Secret", "credential")}
 
@@ -546,11 +546,11 @@ class TestTheCredentialRuleOnEveryPath:
         """The negative control, and the reason `_applyManifest` reads the
         file rather than what it is about to send: `sops.maybe_decrypt`
         returns the object without the block that identifies it."""
-        from ekn.cli import _uncacheable_objects
+        from ekn.kubeapply import uncacheable_objects
 
         decrypted = {key: value for key, value in self.ENCRYPTED.items() if key != "sops"}
 
-        assert _uncacheable_objects([decrypted]) == set()
+        assert uncacheable_objects([decrypted]) == set()
 
 
 def render_hash(spec: Manifest) -> str:

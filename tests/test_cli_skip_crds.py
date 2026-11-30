@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from ekn import cli
+from ekn import cli, schemagate
 from ekn._cli import build_parser
 from ekn.eval import KubeApplyConfigResult
 
@@ -47,7 +47,7 @@ async def test_render_validates_crds_before_filtering_output(
         checked.append(manifests)
 
     monkeypatch.setattr(cli, "evaluate_generated_with_spec", evaluate)
-    monkeypatch.setattr(cli, "_check_schemas", check)
+    monkeypatch.setattr(schemagate, "check_schemas", check)
     command = object.__new__(cli.Render)
     command.file = None
     command.flake = None

@@ -12,7 +12,7 @@ import pytest
 from json_at import at, list_at, text_at
 from kappy.apply import ObjectKey
 
-from ekn import enginepause, fastcache, livestate
+from ekn import enginepause, fastcache, kubeapply, livestate
 from ekn.cli import (
     ClusterDiff,
     Deploy,
@@ -23,7 +23,6 @@ from ekn.cli import (
     Secrets,
     Validate,
     YamlToJson,
-    _apply_groups,
     _push_ekn_cache,
 )
 from ekn.eval import (
@@ -453,7 +452,7 @@ class TestCachePushTimeout:
             await push()  # type: ignore[operator]
 
         monkeypatch.setattr("ekn.cli.evaluate_cache_config", cache_config)
-        monkeypatch.setattr("ekn.cli.push_closure_to_store", push_closure)
+        monkeypatch.setattr("ekn.cachepush.push_closure_to_store", push_closure)
         return seen
 
     async def test_timeout_reaches_the_push(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -681,19 +680,19 @@ class TestAWholeInstancePruneNeedsItsExclusionSet:
 
     async def test_an_unknown_exclusion_set_refuses_the_prune(self) -> None:
         with pytest.raises(SystemExit, match="handAppliedUnits"):
-            await _apply_groups(self._config(None), api=None, prune=True)  # type: ignore[arg-type]
+            await kubeapply.apply_groups(self._config(None), api=None, prune=True)  # type: ignore[arg-type]
 
     async def test_no_hand_applied_units_is_not_the_same_as_unknown(self) -> None:
         """The empty list runs. A guard that refused it would make `--prune`
         useless for every configuration that declares no nested unit, which
         is most of them."""
-        await _apply_groups(self._config([]), api=None, prune=True)  # type: ignore[arg-type]
+        await kubeapply.apply_groups(self._config([]), api=None, prune=True)  # type: ignore[arg-type]
 
     async def test_a_target_apply_is_unaffected(self) -> None:
         """A `--target` prune scopes by the unit's own label and never reads
         the exclusion set, so an old configuration can still use it -- which
         is what the refusal message offers as the way forward."""
-        await _apply_groups(self._config(None, unit="bootstrap"), api=None, prune=True)  # type: ignore[arg-type]
+        await kubeapply.apply_groups(self._config(None, unit="bootstrap"), api=None, prune=True)  # type: ignore[arg-type]
 
 
 class TestAWholeInstanceConvergingApply:
@@ -732,7 +731,7 @@ class TestAWholeInstanceConvergingApply:
         )
 
     async def test_it_converges_instead_of_walking_barriers(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
 
         seen: dict[str, Any] = {}
 
@@ -746,14 +745,14 @@ class TestAWholeInstanceConvergingApply:
         async def _apply_and_prune(*_args: Any, **_kwargs: Any) -> None:
             seen["barriers"] = True
 
-        monkeypatch.setattr(cli_module, "converge_direct", _converge_direct)
-        monkeypatch.setattr(cli_module, "apply_and_prune", _apply_and_prune)
+        monkeypatch.setattr(apply_module, "converge_direct", _converge_direct)
+        monkeypatch.setattr(apply_module, "apply_and_prune", _apply_and_prune)
 
-        await _apply_groups(
+        await kubeapply.apply_groups(
             self._config(),
             api=None,  # type: ignore[arg-type]
             prune=False,
-            converge=cli_module._ConvergeOptions(enabled=True),
+            converge=apply_module.ConvergeOptions(enabled=True),
         )
 
         assert "barriers" not in seen, "converge mode must not fall through to the barrier apply"
@@ -762,32 +761,32 @@ class TestAWholeInstanceConvergingApply:
     async def test_without_the_flag_it_still_walks_barriers(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Negative control: the converging path is opt-in, so an existing
         `ekn kubeapply` keeps the behaviour it had."""
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
 
         seen: dict[str, Any] = {}
 
         async def _apply_and_prune(*_args: Any, **_kwargs: Any) -> None:
             seen["barriers"] = True
 
-        monkeypatch.setattr(cli_module, "apply_and_prune", _apply_and_prune)
+        monkeypatch.setattr(apply_module, "apply_and_prune", _apply_and_prune)
 
-        await _apply_groups(self._config(), api=None, prune=False)  # type: ignore[arg-type]
+        await kubeapply.apply_groups(self._config(), api=None, prune=False)  # type: ignore[arg-type]
 
         assert seen == {"barriers": True}
 
     async def test_a_prune_reaches_the_whole_instance_group(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The group has no unit. A prune scope read off a list of named
         targets drops it silently, and the apply then prunes nothing."""
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
 
         seen: dict[str, Any] = {}
 
         async def _apply_and_prune(*_args: Any, **kwargs: Any) -> None:
             seen["prune"] = kwargs["prune"]
 
-        monkeypatch.setattr(cli_module, "apply_and_prune", _apply_and_prune)
+        monkeypatch.setattr(apply_module, "apply_and_prune", _apply_and_prune)
 
-        await _apply_groups(self._config(), api=None, prune=True)  # type: ignore[arg-type]
+        await kubeapply.apply_groups(self._config(), api=None, prune=True)  # type: ignore[arg-type]
 
         assert seen == {"prune": True}
 
@@ -827,7 +826,7 @@ class TestTheEnginePauseHoldsObjectsBack:
         )
 
     async def test_the_paused_workload_is_not_applied_and_is_protected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
 
         seen: dict[str, Any] = {}
 
@@ -835,10 +834,10 @@ class TestTheEnginePauseHoldsObjectsBack:
             seen["objects"] = objects
             seen["protect"] = kwargs["protect"]
 
-        monkeypatch.setattr(cli_module, "apply_and_prune", _apply_and_prune)
+        monkeypatch.setattr(apply_module, "apply_and_prune", _apply_and_prune)
         held = {ObjectKey("argocd", "StatefulSet", "argo-cd-argocd-application-controller")}
 
-        await _apply_groups(
+        await kubeapply.apply_groups(
             self._config(),
             api=None,  # type: ignore[arg-type]
             prune=False,
@@ -851,16 +850,16 @@ class TestTheEnginePauseHoldsObjectsBack:
     async def test_without_a_pause_everything_is_applied(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Negative control: holding objects back is what `--pause-engine`
         buys, and must not happen without it."""
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
 
         seen: dict[str, Any] = {}
 
         async def _apply_and_prune(objects: Any, **_kwargs: Any) -> None:
             seen["objects"] = objects
 
-        monkeypatch.setattr(cli_module, "apply_and_prune", _apply_and_prune)
+        monkeypatch.setattr(apply_module, "apply_and_prune", _apply_and_prune)
 
-        await _apply_groups(self._config(), api=None, prune=False)  # type: ignore[arg-type]
+        await kubeapply.apply_groups(self._config(), api=None, prune=False)  # type: ignore[arg-type]
 
         assert len(seen["objects"]) == 2
 
@@ -871,7 +870,7 @@ class TestTheEngineIsResumedWhateverHappens:
     async def test_a_failing_apply_still_resumes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The case that matters. An apply that raises must not leave the
         cluster with no reconciler and nobody watching."""
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
 
         resumed: list[Any] = []
 
@@ -887,7 +886,7 @@ class TestTheEngineIsResumedWhateverHappens:
         workload = enginepause.Workload(namespace="argocd", name="c", kind="StatefulSet")
 
         with pytest.raises(RuntimeError, match="the apply blew up"):
-            async with cli_module._engine_paused([workload], api=None):  # type: ignore[arg-type]
+            async with apply_module._engine_paused([workload], api=None):  # type: ignore[arg-type]
                 raise RuntimeError("the apply blew up")
 
         assert resumed == [workload]
@@ -895,7 +894,7 @@ class TestTheEngineIsResumedWhateverHappens:
     async def test_a_failed_resume_is_its_own_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Not an apply failure. The apply may have succeeded; what needs
         attention is the cluster having no reconciler."""
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
 
         async def _pause(workloads: Any, **_kwargs: Any) -> list[Any]:
             return [enginepause.Paused(w, 1) for w in workloads]
@@ -907,8 +906,8 @@ class TestTheEngineIsResumedWhateverHappens:
         monkeypatch.setattr(enginepause, "resume", _resume)
         workload = enginepause.Workload(namespace="argocd", name="c", kind="StatefulSet")
 
-        with pytest.raises(cli_module.EngineNotResumedError, match="not fully resumed"):
-            async with cli_module._engine_paused([workload], api=None):  # type: ignore[arg-type]
+        with pytest.raises(apply_module.EngineNotResumedError, match="not fully resumed"):
+            async with apply_module._engine_paused([workload], api=None):  # type: ignore[arg-type]
                 pass
 
 
@@ -1114,7 +1113,7 @@ class TestTheSweepUnderAssumeUnchanged:
         )
 
     async def _run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, assume_unchanged: bool) -> dict[str, Any]:
-        import ekn.cli as cli_module
+        import ekn.kubeapply as apply_module
         from ekn.fastcache import ApplyCache
 
         seen: dict[str, Any] = {}
@@ -1133,9 +1132,9 @@ class TestTheSweepUnderAssumeUnchanged:
 
         monkeypatch.setattr(fastcache, "open_cache", _open_cache)
         monkeypatch.setattr(livestate, "sweep", _sweep)
-        monkeypatch.setattr(cli_module, "apply_and_prune", _apply_and_prune)
+        monkeypatch.setattr(apply_module, "apply_and_prune", _apply_and_prune)
 
-        await _apply_groups(
+        await kubeapply.apply_groups(
             self._config(),
             api=None,  # type: ignore[arg-type]
             prune=False,

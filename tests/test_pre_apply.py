@@ -20,8 +20,8 @@ from collections.abc import Mapping, Sequence
 import anyio
 import pytest
 
-from ekn.cli import _run_pre_apply
 from ekn.eval import Instance, KubeApplyConfigResult, evaluate_kubeapply_config
+from ekn.kubeapply import run_pre_apply
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -79,7 +79,7 @@ class TestTheContract:
         log = tmp_path / "hook-log"
         monkeypatch.setenv("HOOK_LOG", str(log))
 
-        await _run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target="argocd")
+        await run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target="argocd")
 
         seen = dict(line.split("=", 1) for line in log.read_text().splitlines())
         assert seen["argv1"] == seen["manifest"], "the first argument and EKN_MANIFEST are one path"
@@ -94,7 +94,7 @@ class TestTheContract:
         log = tmp_path / "hook-log"
         monkeypatch.setenv("HOOK_LOG", str(log))
 
-        await _run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target=None)
+        await run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target=None)
 
         seen = dict(line.split("=", 1) for line in log.read_text().splitlines())
         assert seen["target"] == ""
@@ -116,7 +116,7 @@ class TestTheContract:
             }
         ]
 
-        await _run_pre_apply(_config(_hook(tmp_path, _RECORDER), objects), target=None)
+        await run_pre_apply(_config(_hook(tmp_path, _RECORDER), objects), target=None)
 
         seen = dict(line.split("=", 1) for line in log.read_text().splitlines())
         assert env_path in seen["paths"]
@@ -127,7 +127,7 @@ class TestTheContract:
         log = tmp_path / "hook-log"
         monkeypatch.setenv("HOOK_LOG", str(log))
 
-        await _run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target=None)
+        await run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target=None)
 
         seen = dict(line.split("=", 1) for line in log.read_text().splitlines())
         assert not await anyio.Path(seen["manifest"]).exists()
@@ -141,7 +141,7 @@ class TestWhatTheDeployTolerates:
         log = tmp_path / "hook-log"
         monkeypatch.setenv("HOOK_LOG", str(log))
 
-        await _run_pre_apply(
+        await run_pre_apply(
             _config(_hook(tmp_path, _RECORDER)),
             target=None,
             cache_push=False,
@@ -161,7 +161,7 @@ class TestWhatTheDeployTolerates:
         log = tmp_path / "hook-log"
         monkeypatch.setenv("HOOK_LOG", str(log))
 
-        await _run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target=None)
+        await run_pre_apply(_config(_hook(tmp_path, _RECORDER)), target=None)
 
         seen = dict(line.split("=", 1) for line in log.read_text().splitlines())
         assert seen["cache_push"] == "1"
@@ -174,7 +174,7 @@ class TestWhatStopsTheApply:
         ignored, leaves a cluster pointed at paths nothing it can reach
         holds -- and the apply that follows would look like it worked."""
         with pytest.raises(SystemExit) as exc:
-            await _run_pre_apply(_config(_hook(tmp_path, _FAILING)), target=None)
+            await run_pre_apply(_config(_hook(tmp_path, _FAILING)), target=None)
 
         assert exc.value.code == 1
 
@@ -183,7 +183,7 @@ class TestWhatStopsTheApply:
         that exits non-zero has made its own decision, and `ekn` obeys it --
         a hook that wants to be advisory exits 0."""
         with pytest.raises(SystemExit) as exc:
-            await _run_pre_apply(
+            await run_pre_apply(
                 _config(_hook(tmp_path, _FAILING)),
                 target=None,
                 cache_allow_failure=True,
@@ -192,7 +192,7 @@ class TestWhatStopsTheApply:
         assert exc.value.code == 1
 
     async def test_no_command_runs_nothing(self) -> None:
-        await _run_pre_apply(_config(None), target=None)
+        await run_pre_apply(_config(None), target=None)
 
 
 class TestTheManifestIsTheSlice:
@@ -212,7 +212,7 @@ exit 0
             {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "only-me"}},
         ]
 
-        await _run_pre_apply(_config(_hook(tmp_path, script), objects), target="one-unit")
+        await run_pre_apply(_config(_hook(tmp_path, script), objects), target="one-unit")
 
         written = json.loads(captured.read_text())
         assert written["kind"] == "List"

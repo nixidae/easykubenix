@@ -8,8 +8,9 @@ import structlog.testing
 from anyio import Path
 
 from ekn._cli import Command
-from ekn.cli import KubeApply, Tofu, TofuApply, TofuOutput, _check_tofu_units, parse
+from ekn.cli import KubeApply, Tofu, TofuApply, TofuOutput, parse
 from ekn.eval import TofuUnit
+from ekn.schemagate import check_tofu_units
 from ekn.tofu import (
     OrphanScan,
     TofuError,
@@ -553,7 +554,7 @@ async def test_the_schema_check_passes_a_valid_unit(tmp_path: pathlib.Path) -> N
     unit = _unit(tmp_path, "infra", "tofu", {"resource": {"random_pet": {"a": {}}}})
     await Path(unit.json_schema).write_text(json.dumps(_SCHEMA))
 
-    await _check_tofu_units([unit])
+    await check_tofu_units([unit])
 
 
 async def test_the_schema_check_refuses_a_violating_unit(tmp_path: pathlib.Path) -> None:
@@ -561,7 +562,7 @@ async def test_the_schema_check_refuses_a_violating_unit(tmp_path: pathlib.Path)
     await Path(unit.json_schema).write_text(json.dumps(_SCHEMA))
 
     with pytest.raises(SystemExit):
-        await _check_tofu_units([unit])
+        await check_tofu_units([unit])
 
 
 def test_shipped_units_reads_the_annotation_only() -> None:
