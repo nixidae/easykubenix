@@ -75,7 +75,7 @@ from ekn.packageplaceholders import evaluation_mode as package_placeholder_evalu
 from ekn.reclaim import reclaim
 from ekn.schemacheck import Catalog, GroupVersionKind
 from ekn.schemasource import load_yannh
-from ekn.sops import ensure_age_identities, maybe_decrypt
+from ekn.sops import maybe_decrypt
 from ekn.tofu import (
     TofuError,
     dependents as tofu_dependents,
@@ -85,7 +85,7 @@ from ekn.tofu import (
     output as tofu_output,
     run_chain,
 )
-from ekn.tofuschema import build_schema as build_tofu_schema, shipped_units
+from ekn.tofuschema import build_schema as build_tofu_schema
 from ekn.validation import EphemeralControlPlane, load_manifest_objects, prepare_validation_objects
 
 if TYPE_CHECKING:
@@ -1057,26 +1057,6 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
         "environment should use an ordinary kubeconfig instead.",
     )
 
-    async def _check_shipped_tofu_units(self, objects: list[dict[str, Any]]) -> None:
-        """Check each tf unit an object being applied names in `ekn.dev/tofu-units`.
-
-        Something in the cluster runs those units, so this apply is the last
-        point where a broken config.tf.json can be refused before it does.
-        """
-        names = shipped_units(objects)
-        if not names:
-            return
-        try:
-            units = await evaluate_tofu_units(self.instance, frozenset(names))
-        except NixError as exc:
-            _report_nix_error(exc)
-        except ValidationError as exc:
-            _report_validation_error("tofu units", exc)
-        except ValueError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
-        await schemagate.check_tofu_units(units)
-
     async def _kubeconfig(self, stack: contextlib.AsyncExitStack) -> str | None:
         """The kubeconfig this apply uses, or None for the ambient one.
 
@@ -1140,71 +1120,35 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
                 "ekn.clusterUid asks the cluster which one it is, so neither gets past it."
             )
 
-        try:
-            cfg = await evaluate_kubeapply_config(self.instance, self.targets, cache=self.cache_push)
-        except NixError as exc:
-            _report_nix_error(exc)
-        except ValidationError as exc:
-            _report_validation_error("kubeapply config", exc)
-
-        if not self.skip_schema_check:
-            # Before the push and the fence: it needs no cluster, so a unit
-            # that would fail inside the cluster stops the apply before
-            # anything is touched.
-            await self._check_shipped_tofu_units(cfg.objects)
-
-        # Before the push, not only before the apply. The hook exists for a
-        # path `ekn.cacheTo` cannot place, so it has to be able to repair
-        # what the push depends on. Issue #5.
-        await kubeapply.run_pre_apply(
-            cfg,
-            target=",".join(self.targets) or None,
+        options = kubeapply.Options(
+            targets=tuple(self.targets),
+            prune=self.prune,
+            converge=kubeapply.ConvergeOptions(
+                enabled=self.converge,
+                concurrency=self.concurrency,
+                settle_seconds=self.settle_seconds,
+                wait_seconds=self.wait_seconds,
+                allow_recreate=self.allow_recreate,
+            ),
+            ready_seconds=self.ready_seconds,
+            assume_unchanged=self.assume_unchanged,
+            pause_engine=self.pause_engine,
+            skip_schema_check=self.skip_schema_check,
             cache_push=self.cache_push,
             cache_allow_failure=self.cache_allow_failure,
+            unidentified_cluster=self.i_dont_know_which_cluster_this_is,
         )
-
-        # Before the apply, and before the assertion that follows it. The two
-        # answer different halves and neither replaces the other: the push
-        # puts paths on `ekn.cacheTo`, the assertion asks whether a *node*
-        # can fetch them. A leg whose only substituter is the workload it is
-        # needed to start -- pynixd's own environment -- passes the push and
-        # fails the assertion, which is the right way round.
-        await self.push_cache(cfg.cache)
-
-        # `AsyncExitStack` rather than two code paths: the kubeconfig is a
-        # temporary file that must outlive the apply and not outlive the
-        # command, and without one the whole body would be written twice.
+        # The kubeconfig is a temporary file that must outlive the apply and
+        # not outlive the command.
         async with contextlib.AsyncExitStack() as stack:
             kubeconfig = await self._kubeconfig(stack)
-            api = await kr8s.asyncio.api(kubeconfig=kubeconfig)
-            # Above `ensure_age_identities`, which creates a Namespace and a
-            # Secret, and above `kubeapply.hold_the_engine`, which scales workloads
-            # down. Both write before a single manifest is applied, so a
-            # fence below them is a fence after the damage.
-            cluster = await self._fence(api, cfg)
-            # Below the fence, which picks the cache, and above the first write.
-            if not self.skip_schema_check:
-                await schemagate.check_schemas_live(api, cluster or "unidentified", cfg.objects)
-            if cfg.sops_age_identities:
-                await ensure_age_identities(cfg.sops_age_identities, api=api)
-            held = await kubeapply.hold_the_engine(cfg, api=api, stack=stack) if self.pause_engine else set()
             try:
-                await kubeapply.apply_groups(
-                    cfg,
-                    api=api,
-                    prune=self.prune,
-                    cluster=cluster,
-                    held_by_engine_pause=held,
-                    converge=kubeapply.ConvergeOptions(
-                        enabled=self.converge,
-                        concurrency=self.concurrency,
-                        settle_seconds=self.settle_seconds,
-                        wait_seconds=self.wait_seconds,
-                        allow_recreate=self.allow_recreate,
-                    ),
-                    assume_unchanged=self.assume_unchanged,
-                    ready_seconds=self.ready_seconds,
-                )
+                await kubeapply.kubeapply(self.instance, options, kubeconfig=kubeconfig)
+            except NixError as exc:
+                _report_nix_error(exc)
+            except kubeapply.KubeApplyError as exc:
+                _log.error(str(exc))
+                raise SystemExit(1) from exc
             except kr8s.ServerError as exc:
                 _report_server_error("apply", exc)
 

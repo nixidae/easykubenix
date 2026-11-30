@@ -9,7 +9,8 @@ from anyio import Path
 
 from ekn._cli import Command
 from ekn.cli import KubeApply, Tofu, TofuApply, TofuOutput, parse
-from ekn.eval import TofuUnit
+from ekn.eval import Instance, TofuUnit
+from ekn.kubeapply import _check_shipped_tofu_units
 from ekn.schemagate import check_tofu_units
 from ekn.tofu import (
     OrphanScan,
@@ -588,21 +589,16 @@ class TestKubeApplyTofuCheck:
             asked.append(args[-1])
             return [unit]
 
-        monkeypatch.setattr("ekn.cli.evaluate_tofu_units", evaluate)
-        apply = object.__new__(KubeApply)
-        apply.file = None
-        apply.flake = None
-        apply.attr = None
+        monkeypatch.setattr("ekn.kubeapply.evaluate_tofu_units", evaluate)
         objects = [{"kind": "TofuUnit", "metadata": {"annotations": {UNITS_ANNOTATION: "day2"}}}]
 
         with pytest.raises(SystemExit):
-            await apply._check_shipped_tofu_units(objects)
+            await _check_shipped_tofu_units(Instance(), objects)
         assert asked == [frozenset({"day2"})]
 
     async def test_an_apply_shipping_no_unit_evaluates_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def evaluate(*_args: object, **_kwargs: object) -> list[TofuUnit]:
             raise AssertionError("evaluated tf units for an apply that ships none")
 
-        monkeypatch.setattr("ekn.cli.evaluate_tofu_units", evaluate)
-        apply = object.__new__(KubeApply)
-        await apply._check_shipped_tofu_units([{"kind": "ConfigMap", "metadata": {}}])
+        monkeypatch.setattr("ekn.kubeapply.evaluate_tofu_units", evaluate)
+        await _check_shipped_tofu_units(Instance(), [{"kind": "ConfigMap", "metadata": {}}])

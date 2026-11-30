@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from ekn import cli
+from ekn import cli, kubeapply
 
 
 def _command(**kwargs: Any) -> cli.KubeApply:
@@ -31,7 +31,7 @@ async def test_passing_it_refuses_and_names_the_replacement(monkeypatch: pytest.
     async def never(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("nothing should run: the refusal is before every step")
 
-    monkeypatch.setattr(cli, "evaluate_kubeapply_config", never)
+    monkeypatch.setattr(kubeapply, "evaluate_kubeapply_config", never)
 
     with pytest.raises(SystemExit) as caught:
         await _command(confirm_context="nixlab2").run()
@@ -48,7 +48,7 @@ async def test_not_passing_it_runs_on(monkeypatch: pytest.MonkeyPatch) -> None:
     async def stop(*_args: Any, **_kwargs: Any) -> Any:
         raise SystemExit("evaluation reached")
 
-    monkeypatch.setattr(cli, "evaluate_kubeapply_config", stop)
+    monkeypatch.setattr(kubeapply, "evaluate_kubeapply_config", stop)
 
     with pytest.raises(SystemExit, match="evaluation reached"):
         await _command().run()

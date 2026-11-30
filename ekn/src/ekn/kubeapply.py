@@ -15,20 +15,23 @@ from pathlib import Path as _Path
 from typing import TYPE_CHECKING, Any
 
 import anyio
+import kr8s.asyncio
 import structlog
 from kappy.converge import DEFAULT_CONCURRENCY, DEFAULT_SETTLE_SECONDS, DEFAULT_WAIT_SECONDS, object_key
 from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
+from pydantic import ValidationError
 
-from ekn import enginepause, fastcache, livestate, seeds, storecheck
+from ekn import cachepush, clusterfence, enginepause, fastcache, livestate, schemagate, seeds, storecheck
 from ekn.engine import DELIVERY_MANAGERS, ENVIRONMENT_LABEL, apply_and_prune, converge_direct, prune_generation
-from ekn.eval import timed_stage
-from ekn.sops import maybe_decrypt
+from ekn.eval import Instance, evaluate_kubeapply_config, evaluate_tofu_units, timed_stage
+from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
+from ekn.sops import ensure_age_identities, maybe_decrypt
+from ekn.tofuschema import shipped_units
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
 
-    import kr8s.asyncio
     from kappy.apply import ObjectKey
 
     from ekn.eval import ApplyGroup, KubeApplyConfigResult
@@ -513,3 +516,123 @@ async def _apply_prepared(  # noqa: PLR0913 -- the state `apply_groups` built, h
             cache=cache,
             ready_seconds=ready_seconds,
         )
+
+
+class KubeApplyError(RuntimeError):
+    """The apply cannot go on, with a message for the operator."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class Options:
+    """What `ekn kubeapply` takes as flags, for a program that calls `kubeapply`.
+
+    Each field has the default the flag has. `ekn kubeapply --help` says what
+    each one does.
+    """
+
+    targets: tuple[str, ...] = ()
+    prune: bool = False
+    converge: ConvergeOptions = ConvergeOptions()
+    ready_seconds: float = DEFAULT_READY_SECONDS
+    assume_unchanged: bool = False
+    pause_engine: bool = False
+    skip_schema_check: bool = False
+    cache_push: bool = True
+    cache_allow_failure: bool = False
+    unidentified_cluster: bool = False
+    """Apply although `ekn.clusterUid` is unset: `--i-dont-know-which-cluster-this-is`."""
+
+
+async def kubeapply(
+    instance: Instance,
+    options: Options | None = None,
+    *,
+    kubeconfig: str | None = None,
+) -> None:
+    """Evaluate *instance* and apply its objects to the cluster *kubeconfig* names.
+
+    `None` is the ambient kubeconfig. The caller prepares the working tree
+    first (`ekn.worktree.prepare`), as `ekn kubeapply` does.
+
+    Raises `KubeApplyError` for a configuration that cannot be applied,
+    `NixError` for a failed evaluation and `kr8s.ServerError` for an apply the
+    API server refused.
+    """
+    options = options or Options()
+    with package_placeholder_evaluation(enabled=False):
+        try:
+            cfg = await evaluate_kubeapply_config(instance, options.targets, cache=options.cache_push)
+        except ValidationError as exc:
+            msg = f"invalid kubeapply config: {exc}"
+            raise KubeApplyError(msg) from exc
+
+        if not options.skip_schema_check:
+            # Before the push and the fence: it needs no cluster, so a unit
+            # that would fail inside the cluster stops the apply before
+            # anything is touched.
+            await _check_shipped_tofu_units(instance, cfg.objects)
+
+        # Before the push, not only before the apply. The hook exists for a
+        # path `ekn.cacheTo` cannot place, so it has to be able to repair
+        # what the push depends on. Issue #5.
+        await run_pre_apply(
+            cfg,
+            target=",".join(options.targets) or None,
+            cache_push=options.cache_push,
+            cache_allow_failure=options.cache_allow_failure,
+        )
+
+        # Before the apply, and before the assertion that follows it. The push
+        # puts paths on `ekn.cacheTo`; the assertion asks whether a *node* can
+        # fetch them. A leg whose only substituter is the workload it is
+        # needed to start passes the push and fails the assertion.
+        if not options.cache_push:
+            _log.info("--no-cache-push: not pushing to ekn.cacheTo")
+        elif cfg.cache is not None:
+            with timed_stage("kubeapply: cache-push (total, incl. network copy)"):
+                await cachepush.push_cache_config(cfg.cache, allow_failure=options.cache_allow_failure)
+
+        async with contextlib.AsyncExitStack() as stack:
+            api = await kr8s.asyncio.api(kubeconfig=kubeconfig)
+            # Above `ensure_age_identities`, which creates a Namespace and a
+            # Secret, and above `hold_the_engine`, which scales workloads
+            # down. Both write before a single manifest is applied, so a
+            # fence below them is a fence after the damage.
+            cluster = await clusterfence.require(
+                api, cfg.cluster_uid, environment=cfg.environment, override=options.unidentified_cluster
+            )
+            # Below the fence, which picks the cache, and above the first write.
+            if not options.skip_schema_check:
+                await schemagate.check_schemas_live(api, cluster or "unidentified", cfg.objects)
+            if cfg.sops_age_identities:
+                await ensure_age_identities(cfg.sops_age_identities, api=api)
+            held = await hold_the_engine(cfg, api=api, stack=stack) if options.pause_engine else set()
+            await apply_groups(
+                cfg,
+                api=api,
+                prune=options.prune,
+                cluster=cluster,
+                held_by_engine_pause=held,
+                converge=options.converge,
+                assume_unchanged=options.assume_unchanged,
+                ready_seconds=options.ready_seconds,
+            )
+
+
+async def _check_shipped_tofu_units(instance: Instance, objects: list[dict[str, Any]]) -> None:
+    """Check each tf unit an object being applied names in `ekn.dev/tofu-units`.
+
+    Something in the cluster runs those units, so this apply is the last
+    point where a broken config.tf.json can be refused before it does.
+    """
+    names = shipped_units(objects)
+    if not names:
+        return
+    try:
+        units = await evaluate_tofu_units(instance, frozenset(names))
+    except ValidationError as exc:
+        msg = f"invalid tofu units: {exc}"
+        raise KubeApplyError(msg) from exc
+    except ValueError as exc:
+        raise KubeApplyError(str(exc)) from exc
+    await schemagate.check_tofu_units(units)

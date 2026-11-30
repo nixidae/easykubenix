@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 import kr8s.asyncio
 import pytest
 
-from ekn import cli, clusterfence, kubeapply, schemagate
-from ekn.eval import KubeApplyConfigResult
+from ekn import cachepush, cli, clusterfence, kubeapply, schemagate
+from ekn.eval import Instance, KubeApplyConfigResult
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -88,15 +88,15 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> Wire:
         async def nothing(*_args: Any, **_kwargs: Any) -> None:
             return None
 
-        monkeypatch.setattr(cli, "evaluate_kubeapply_config", evaluate)
+        monkeypatch.setattr(kubeapply, "evaluate_kubeapply_config", evaluate)
         monkeypatch.setattr(kr8s.asyncio, "api", api)
-        monkeypatch.setattr(cli, "ensure_age_identities", identities)
+        monkeypatch.setattr(kubeapply, "ensure_age_identities", identities)
         monkeypatch.setattr(kubeapply, "hold_the_engine", hold)
         monkeypatch.setattr(kubeapply, "apply_groups", apply_groups)
         monkeypatch.setattr(kubeapply, "run_pre_apply", nothing)
         monkeypatch.setattr(schemagate, "check_schemas_live", _schema_check(calls, fail=schemas_fail))
         monkeypatch.setattr(clusterfence, "read_cluster_id", read_cluster_id)
-        monkeypatch.setattr(cli.KubeApply, "push_cache", nothing)
+        monkeypatch.setattr(cachepush, "push_cache_config", nothing)
         return calls
 
     return use
@@ -174,5 +174,24 @@ class TestTheFenceComesFirst:
 
         with pytest.raises(SystemExit):
             await _command(i_dont_know_which_cluster_this_is=True).run()
+
+        assert calls == ["fence"]
+
+
+class TestTheLibraryFunction:
+    """`ekn.kubeapply.kubeapply`, called as a program that imports ekn calls it."""
+
+    async def test_it_runs_the_whole_apply_with_no_command_object(self, wired: Wire) -> None:
+        calls = wired(LIVE)
+
+        await kubeapply.kubeapply(Instance(file="."), kubeapply.Options())
+
+        assert calls == ["fence", "schema_check", "ensure_age_identities", "apply_groups"]
+
+    async def test_its_fence_refuses_a_mismatch_in_time(self, wired: Wire) -> None:
+        calls = wired(OTHER)
+
+        with pytest.raises(SystemExit):
+            await kubeapply.kubeapply(Instance(file="."), kubeapply.Options(pause_engine=True))
 
         assert calls == ["fence"]

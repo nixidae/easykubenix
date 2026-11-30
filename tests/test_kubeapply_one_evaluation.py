@@ -54,7 +54,7 @@ async def test_the_push_is_the_applied_evaluations(monkeypatch: pytest.MonkeyPat
     async def api(*_args: Any, **_kwargs: Any) -> object:
         raise StopError
 
-    monkeypatch.setattr(cli, "evaluate_kubeapply_config", evaluate)
+    monkeypatch.setattr(kubeapply, "evaluate_kubeapply_config", evaluate)
     monkeypatch.setattr(cli, "evaluate_cache_config", evaluate_again)
     monkeypatch.setattr(cachepush, "push_cache_config", push)
     monkeypatch.setattr(kubeapply, "run_pre_apply", nothing)
