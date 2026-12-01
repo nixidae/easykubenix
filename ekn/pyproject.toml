@@ -38,6 +38,10 @@ dependencies = [
   # easykubenix/pkgs overlays jsonschema-rs to a newer release than nixpkgs.
   "jsonschema-rs",
   "httpx",
+  # httpx, and kr8s through it, builds a SOCKS transport whenever ALL_PROXY
+  # names one, even for a host NO_PROXY exempts, and refuses to start
+  # without this. `vivarium shell` sets both.
+  "socksio",
   # `ekn schema-check` evaluates CRDs' x-kubernetes-validations with it.
   "cel-python",
   "anyio",
