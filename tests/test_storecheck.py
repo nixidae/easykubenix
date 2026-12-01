@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, cast
 import anyio
 import pytest
 from huggorm import AsyncStore, generate_secret_key
+from huggorm.errors import InvalidPath
 
 from ekn.storecheck import (
     Held,
@@ -31,6 +32,7 @@ from ekn.storecheck import (
     StorePathsUnsignedError,
     accepted,
     assert_fetchable,
+    probe_store,
     public_keys,
     send_again,
     store_paths_in,
@@ -386,3 +388,58 @@ class TestSendAgain:
 
         assert await dest.is_valid_path(path)
         assert (await dest.query_path_info(path)).nar_hash() == info.nar_hash()
+
+
+@dataclass
+class _Reference:
+    name: str
+
+    def to_string(self) -> str:
+        return self.name
+
+
+@dataclass
+class _HeldInfo:
+    references_: list[_Reference]
+
+    def references(self) -> list[_Reference]:
+        return self.references_
+
+
+class _RemoteStore:
+    """A remote store that counts its round trips: `query_path_info` answers validity too."""
+
+    def __init__(self, held: Mapping[str, list[str]]) -> None:
+        self.held = held
+        self.asked: list[str] = []
+
+    async def is_valid_path(self, path: object) -> bool:
+        self.asked.append(f"is_valid_path {path}")
+        return str(path) in self.held
+
+    async def query_path_info(self, path: object) -> _HeldInfo:
+        self.asked.append(f"query_path_info {path}")
+        if str(path) not in self.held:
+            raise InvalidPath(f"path '{path}' is not valid")
+        return _HeldInfo([_Reference(name) for name in self.held[str(path)]])
+
+    async def is_remote_store(self) -> bool:
+        return False
+
+
+class TestProbeStore:
+    """One round trip per path: the walk asks thousands, at 8.4 ms each to sg1."""
+
+    async def test_a_held_path_costs_one_round_trip(self) -> None:
+        store = _RemoteStore({CACHE_ENV: [CACHE_ENV]})
+
+        held = await probe_store(cast("AsyncStore", store), CACHE_ENV, {})
+
+        assert held == Held(frozenset({CACHE_ENV}))
+        assert store.asked == [f"query_path_info {CACHE_ENV}"]
+
+    async def test_a_missing_path_costs_one_round_trip(self) -> None:
+        store = _RemoteStore({})
+
+        assert await probe_store(cast("AsyncStore", store), CACHE_ENV, {}) is None
+        assert store.asked == [f"query_path_info {CACHE_ENV}"]

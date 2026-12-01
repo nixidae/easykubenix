@@ -299,34 +299,41 @@ async def huggorm_probe(substituters: Sequence[str], trusted_keys: Sequence[str]
     async with AsyncSession() as session:
         stores = {uri: session.store(uri) for uri in substituters}
 
-        async def fetchable(store: AsyncStore, base_name: str) -> tuple[Held | None, None]:
-            """A path this store would fetch: present, its unfetchable closure members as its references.
-
-            Those members go back into the walk, so another substituter may still supply them.
-            """
-            missing = await store.query_missing([await store.parse_derived_path(f"{STORE_DIR}/{base_name}")])
-            unknown = {member.to_string() for member in missing.unknown()}
-            if base_name in unknown:
-                return None, None
-            return Held(frozenset(unknown)), None
-
         async def probe(uri: str, base_name: str) -> tuple[Held | None, str | None]:
-            store = stores[uri]
-            path = StorePath(base_name)
             try:
-                if not await store.is_valid_path(path):
-                    if not await store.is_remote_store():
-                        return None, None
-                    return await fetchable(store, base_name)
-                info = await store.query_path_info(path)
-                signed = await accepted(store, info, keys)
-            except InvalidPath:
-                return None, None
+                return await probe_store(stores[uri], base_name, keys), None
             except NixError as exc:
                 return None, f"{uri}: {exc}"
-            return Held(frozenset(reference.to_string() for reference in info.references()), signed), None
 
         yield probe
+
+
+async def probe_store(store: AsyncStore, base_name: str, keys: Mapping[str, Sequence[PublicKey]]) -> Held | None:
+    """What *store* holds of *base_name*: its references and signature, or `None`.
+
+    `query_path_info` alone, not `is_valid_path` first: its answer carries validity, and
+    each question is a round trip to a remote store.
+    """
+    try:
+        info = await store.query_path_info(StorePath(base_name))
+    except InvalidPath:
+        if not await store.is_remote_store():
+            return None
+        return await _fetchable(store, base_name)
+    signed = await accepted(store, info, keys)
+    return Held(frozenset(reference.to_string() for reference in info.references()), signed)
+
+
+async def _fetchable(store: AsyncStore, base_name: str) -> Held | None:
+    """A path this store would fetch: present, its unfetchable closure members as its references.
+
+    Those members go back into the walk, so another substituter may still supply them.
+    """
+    missing = await store.query_missing([await store.parse_derived_path(f"{STORE_DIR}/{base_name}")])
+    unknown = {member.to_string() for member in missing.unknown()}
+    if base_name in unknown:
+        return None
+    return Held(frozenset(unknown))
 
 
 class _NarPipe:
@@ -515,6 +522,7 @@ __all__ = [
     "accepted",
     "assert_fetchable",
     "huggorm_probe",
+    "probe_store",
     "public_keys",
     "resend_unsigned",
     "send_again",
