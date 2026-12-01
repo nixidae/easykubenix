@@ -1065,14 +1065,16 @@ async def _whole_instance_group(
     """
     kubernetes = proxy.attr("kubernetes")
     if exclude:
-        declared = await kubernetes.attr("deploymentUnits").attr_names()
+        with timed_stage("kubeapply: read the unit names"):
+            declared = await kubernetes.attr("deploymentUnits").attr_names()
         for name in exclude:
             if name not in declared:
                 raise _unknown_unit(name, declared)
     generated = await _read(kubernetes.attr("generated"), realise=realise)
     if not isinstance(generated, list):
         raise ValueError("kubernetes.generated did not evaluate to a list")
-    raw_files = await kubernetes.attr("rawFiles").to_python()
+    with timed_stage("kubeapply: to_python the raw files"):
+        raw_files = await kubernetes.attr("rawFiles").to_python()
     if not isinstance(raw_files, list):
         raise ValueError("kubernetes.rawFiles did not evaluate to a list")
     raw_file_paths: list[tuple[str, str | None]] = []
@@ -1084,8 +1086,10 @@ async def _whole_instance_group(
             continue
         entry_unit = entry.get("deploymentUnit")
         raw_file_paths.append((entry_path, entry_unit if isinstance(entry_unit, str) else None))
-    await _fetch_raw_files(path for path, _ in raw_file_paths)
-    objects = [*generated, *_load_raw_manifests(raw_file_paths)]
+    with timed_stage("kubeapply: fetch the raw files", files=len(raw_file_paths)):
+        await _fetch_raw_files(path for path, _ in raw_file_paths)
+    with timed_stage("kubeapply: load the raw files", files=len(raw_file_paths)):
+        objects = [*generated, *_load_raw_manifests(raw_file_paths)]
     return {
         "unit": None,
         # `deployment.fieldManager`, and not the built-in default.
