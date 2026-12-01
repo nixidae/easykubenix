@@ -130,9 +130,22 @@ class TestRefusingAnUnrealisedPush:
         paths = [_p("a", "one"), _p("b", "built-there")]
         here = self._Store({_p("a", "one")})
         there = self._Store({_p("b", "built-there")})
-        assert await _refuse_unrealised(here, paths, there) == [_p("a", "one")]
+        assert await _refuse_unrealised(here, paths, there) == ([_p("a", "one")], [])
 
     async def test_a_path_in_neither_store_still_refuses(self) -> None:
         paths = [_p("a", "one"), _p("b", "nowhere")]
         with pytest.raises(UnrealisedPathsError):
             await _refuse_unrealised(self._Store({_p("a", "one")}), paths, self._Store(set()))
+
+    async def test_a_path_only_the_build_store_holds_is_copied_from_there(self) -> None:
+        # Built in another store, read without copying it back (nixidae/nixidae#1755).
+        paths = [_p("a", "one"), _p("b", "built-elsewhere")]
+        here = self._Store({_p("a", "one")})
+        builds = self._Store({_p("b", "built-elsewhere")})
+
+        assert await _refuse_unrealised(here, paths, self._Store(set()), builds) == (
+            [_p("a", "one")],
+            [_p("b", "built-elsewhere")],
+        )
+        with pytest.raises(UnrealisedPathsError):
+            await _refuse_unrealised(here, [*paths, _p("c", "nowhere")], self._Store(set()), builds)

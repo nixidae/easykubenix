@@ -140,3 +140,6 @@ async def test_a_content_addressed_path_arrives_as_its_built_path(tmp_path: path
     assert floating.endswith(f"-floating-{token}")
     assert not has_placeholders(objects)
     assert await Path(store / floating.removeprefix("/")).exists()
+    # Built there and read without its output: on sg1 the copy back was
+    # ~22 GB per deploy (nixidae/nixidae#1755).
+    assert not await Path(floating).exists(), "the output was copied back from the build store"

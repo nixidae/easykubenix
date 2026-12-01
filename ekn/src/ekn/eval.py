@@ -1042,6 +1042,7 @@ async def _target_groups(units: nix.Value, targets: Sequence[str], *, realise: b
             if name not in order:
                 order.append(name)
     entries = {name: await _read(units.attr(name), realise=realise) for name in order}
+    await _fetch_raw_files(str(path) for name in order for path, _ in _unpack_gitops_target(entries, name)[1])
     return [{**_unit_group(entries, name), "prunable": name in targets} for name in order]
 
 
@@ -1083,6 +1084,7 @@ async def _whole_instance_group(
             continue
         entry_unit = entry.get("deploymentUnit")
         raw_file_paths.append((entry_path, entry_unit if isinstance(entry_unit, str) else None))
+    await _fetch_raw_files(path for path, _ in raw_file_paths)
     objects = [*generated, *_load_raw_manifests(raw_file_paths)]
     return {
         "unit": None,
@@ -1112,12 +1114,36 @@ def _unit_group(units: JsonValue, name: str) -> dict[str, Any]:
 async def _read(value: nix.Value, *, realise: bool) -> JsonValue:
     """*value* as plain data. With *realise*, every store path it names is
     built first and each downstream placeholder becomes its path
-    (`Value.realise_json`): one build of what these objects name, and no
-    more."""
+    (`Value.to_json_with_outputs_built`): one build of what these objects name, and no
+    more. The outputs stay in the build store; `_fetch_raw_files` brings
+    back the only ones ekn reads."""
     if realise:
         with timed_stage("kubeapply: build what the objects name"):
-            return await value.realise_json()
+            return await value.to_json_with_outputs_built()
     return await value.to_python()
+
+
+async def _fetch_raw_files(paths: Iterable[str]) -> None:
+    """Copy each raw manifest file this machine lacks from the build store.
+
+    They are the only outputs ekn reads itself (`_load_raw_manifests`);
+    everything else the objects name goes to the cluster by path."""
+    build_store = _BUILD_STORE.get()
+    if build_store is None:
+        return
+    async with nix.session(verbosity=_VERBOSITY.get()) as session:
+        local = session.store()
+        # A raw file may sit inside a store path; the store path is what copies.
+        roots = {path.removeprefix(f"{STORE_DIR}/").split("/")[0] for path in paths if path.startswith(f"{STORE_DIR}/")}
+        builds = session.store(build_store)
+        # What neither store holds stays missing, and `_load_raw_manifests` says so.
+        missing = [
+            path
+            for path in (nix.store_path(f"{STORE_DIR}/{root}") for root in sorted(roots))
+            if not await local.is_valid_path(path) and await builds.is_valid_path(path)
+        ]
+        if missing:
+            await builds.copy_closure(local, missing)
 
 
 async def _groups(
@@ -1549,7 +1575,9 @@ class UnrealisedPathsError(RuntimeError):
     """The push was refused because this machine does not hold every path."""
 
 
-async def _refuse_unrealised(source: PathChecker, paths: list[str], dest: PathChecker | None = None) -> list[str]:
+async def _refuse_unrealised(
+    source: PathChecker, paths: list[str], dest: PathChecker | None = None, builds: PathChecker | None = None
+) -> tuple[list[str], list[str]]:
     """Stop before a copy that would silently move a smaller set.
 
     A path the manifest names as text is not necessarily on this machine.
@@ -1563,15 +1591,21 @@ async def _refuse_unrealised(source: PathChecker, paths: list[str], dest: PathCh
     nothing a node needs.
 
     A path the destination already holds is not missing: a build in that
-    store (`building_in`) leaves it there and nowhere else. Returns the
-    paths this machine holds, which are the ones to copy.
+    store (`building_in`) leaves it there and nowhere else. A path the
+    build store holds is not missing either: the objects are read without
+    copying their outputs back (`Value.to_json_with_outputs_built`).
+
+    Returns the paths to copy from this machine, then those to copy from
+    the build store.
     """
     local = [path for path in paths if await source.is_valid_path(nix.store_path(path))]
     missing = [path for path in paths if path not in local]
     if dest is not None:
         missing = [path for path in missing if not await dest.is_valid_path(nix.store_path(path))]
+    built = [path for path in missing if builds is not None and await builds.is_valid_path(nix.store_path(path))]
+    missing = [path for path in missing if path not in built]
     if not missing:
-        return local
+        return local, built
     listed = "\n".join(f"  {path}" for path in missing)
     raise UnrealisedPathsError(
         f"the manifest names {len(missing)} store path(s) this machine does not have, "
@@ -1620,7 +1654,16 @@ async def push_closure_to_store(  # noqa: PLR0913 -- tracked complexity/arg-coun
         async with nix.session(verbosity=_VERBOSITY.get()) as session:
             source = session.store()
             dest = session.store(to)
-            paths = await _refuse_unrealised(source, paths, dest)
+            build_uri = _BUILD_STORE.get()
+            builds = session.store(build_uri) if build_uri not in {None, to} else None
+            paths, built = await _refuse_unrealised(source, paths, dest, builds)
+            if builds is not None and built:
+                await builds.copy_closure(
+                    dest,
+                    [nix.store_path(path) for path in built],
+                    check_sigs=check_sigs,
+                    substitute=substitute_on_destination,
+                )
             count, nar_bytes = await _closure_size(source, paths)
             # **`closure_` on both, because neither is the size of the
             # transfer.** They measure what has to be *present* on the

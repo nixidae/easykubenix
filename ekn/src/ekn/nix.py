@@ -140,6 +140,16 @@ class Value:
         value: JsonValue = json.loads(await (await self.value()).realise_json())
         return value
 
+    async def to_json_with_outputs_built(self) -> JsonValue:
+        """`realise_json`, with the outputs left in the build store.
+
+        With a separate build store, `realise_json` copies the closure of
+        every output back here, and an apply reads none of it: on sg1 that
+        was ~22 GB per deploy (nixidae/nixidae#1755).
+        """
+        value: JsonValue = json.loads(await (await self.value()).to_json_with_outputs_built())
+        return value
+
     async def realise_string(self) -> str:
         """The value as a string, with every store path it names built.
 
