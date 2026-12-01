@@ -1025,7 +1025,9 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
         False,
         help="Let --converge delete and re-create an object whose immutable field changed (a completed Job's "
         "spec.template, a Service's clusterIP). Off by default: a recreate is a delete, and for some kinds "
-        "that is data loss. Never recreates a PersistentVolumeClaim, Secret, Namespace or CRD.",
+        "that is data loss. Never recreates a PersistentVolumeClaim, Secret, Namespace or CRD. "
+        'One object opts in without the flag with the annotation kappy.dev/recreate: "true", '
+        "and out with kappy.dev/no-recreate.",
     )
     assume_unchanged: bool = opt(
         False,
