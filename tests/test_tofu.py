@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+import pathlib
 
 import pytest
 import structlog.testing
 from anyio import Path
+from huggorm.errors import NixError
 
 from ekn._cli import Command
 from ekn.cli import KubeApply, Tofu, TofuApply, TofuOutput, parse
 from ekn.errors import EknError
-from ekn.eval import Instance, TofuUnit
-from ekn.kubeapply import _check_shipped_tofu_units
+from ekn.eval import Instance, TofuUnit, evaluate_kubeapply_config
 from ekn.schemagate import check_tofu_units
 from ekn.tofu import (
     OrphanScan,
@@ -28,8 +28,7 @@ from ekn.tofu import (
 )
 from ekn.tofuschema import UNITS_ANNOTATION, shipped_units
 
-if TYPE_CHECKING:
-    import pathlib
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def parse_as[C: Command](kind: type[C], argv: list[str]) -> C:
@@ -578,28 +577,52 @@ def test_shipped_units_reads_the_annotation_only() -> None:
     assert shipped_units(objects) == {"day2", "infra"}
 
 
-class TestKubeApplyTofuCheck:
-    async def test_checks_exactly_the_named_units(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        asked: list[object] = []
-        unit = _unit(tmp_path, "day2", "tofu", {"resource": {"random_bogus": {"a": {}}}})
-        await Path(unit.json_schema).write_text(json.dumps(_SCHEMA))
+class TestKubeApplyTofuUnits:
+    """kubeapply reads the `tf` units its objects ship in its own evaluation.
+    Each unit here throws when read, so the error names the units read."""
 
-        async def evaluate(*args: object, **_kwargs: object) -> list[TofuUnit]:
-            asked.append(args[-1])
-            return [unit]
+    @staticmethod
+    def _instance(tmp_path: pathlib.Path, shipped: str | None) -> pathlib.Path:
+        annotation = f'metadata.annotations."{UNITS_ANNOTATION}" = "{shipped}";' if shipped else ""
+        f = tmp_path / "instance.nix"
+        f.write_text(f"""
+            let
+              sources = import {PROJECT_ROOT}/nix/sources.nix;
+              pkgs = import sources.nixpkgs {{ }};
+              unit = name: {{
+                class = "tf";
+                path = name;
+                modules = [ {{ config = throw "read ${{name}}"; }} ];
+              }};
+            in
+            (import {PROJECT_ROOT} {{ }}).lib.easykubenix {{
+              inherit pkgs;
+              modules = [
+                {{
+                  ekn.environment = "easykubenix";
+                  deployment.deployBranch = "deploy";
+                  deployment.units.a-other = unit "a-other";
+                  deployment.units.day2 = unit "day2";
+                  kubernetes.objects.default.ConfigMap.c = {{
+                    {annotation}
+                    data.key = "value";
+                  }};
+                }}
+              ];
+            }}
+        """)
+        return f
 
-        monkeypatch.setattr("ekn.kubeapply.evaluate_tofu_units", evaluate)
-        objects = [{"kind": "TofuUnit", "metadata": {"annotations": {UNITS_ANNOTATION: "day2"}}}]
+    async def test_reads_exactly_the_named_units(self, tmp_path: pathlib.Path) -> None:
+        with pytest.raises(NixError) as raised:
+            await evaluate_kubeapply_config(Instance(self._instance(tmp_path, "day2")), [], tofu_units=True)
+        assert "read day2" in str(raised.value)
+        assert "read a-other" not in str(raised.value)
 
-        with pytest.raises(EknError):
-            await _check_shipped_tofu_units(Instance(), objects)
-        assert asked == [frozenset({"day2"})]
+    async def test_an_apply_shipping_no_unit_reads_none(self, tmp_path: pathlib.Path) -> None:
+        cfg = await evaluate_kubeapply_config(Instance(self._instance(tmp_path, None)), [], tofu_units=True)
+        assert cfg.shipped_tofu_units == []
 
-    async def test_an_apply_shipping_no_unit_evaluates_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        async def evaluate(*_args: object, **_kwargs: object) -> list[TofuUnit]:
-            raise AssertionError("evaluated tf units for an apply that ships none")
-
-        monkeypatch.setattr("ekn.kubeapply.evaluate_tofu_units", evaluate)
-        await _check_shipped_tofu_units(Instance(), [{"kind": "ConfigMap", "metadata": {}}])
+    async def test_without_the_check_it_reads_none(self, tmp_path: pathlib.Path) -> None:
+        cfg = await evaluate_kubeapply_config(Instance(self._instance(tmp_path, "day2")), [])
+        assert cfg.shipped_tofu_units == []

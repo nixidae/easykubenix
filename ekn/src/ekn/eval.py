@@ -31,6 +31,7 @@ from ekn import nix, storeplaceholders, tracing
 from ekn.engine import FIELD_MANAGER, UNIT_LABEL
 from ekn.gitops import load_raw_manifest
 from ekn.storecheck import STORE_DIR, store_paths_in_text
+from ekn.tofuschema import shipped_units
 
 # `JsonValue` is type-only despite the pydantic models below: it is used in
 # plain function signatures, never in a model field, so nothing resolves it
@@ -259,6 +260,9 @@ class KubeApplyConfigResult(BaseModel):
     #: What the cache push sends, from this same evaluation (#1130). `None`
     #: when the caller did not ask: `--no-cache-push`.
     cache: CacheConfigResult | None = None
+    #: The `tf` units the objects name in `ekn.dev/tofu-units`, built, from
+    #: this same evaluation. Empty when the caller did not ask.
+    shipped_tofu_units: list[TofuUnit] = Field(default_factory=list)
 
     @property
     def spared_units(self) -> tuple[str, ...]:
@@ -860,20 +864,28 @@ async def evaluate_tofu_units(
         proxy = await _resolve_proxy(eval_, instance)
         if await proxy.has_attr("config"):
             proxy = proxy.attr("config")
+        return await _tofu_units(proxy.attr("deployment").attr("tofuUnits"), target)
 
-        units_proxy = proxy.attr("deployment").attr("tofuUnits")
+
+async def _tofu_units(units_proxy: nix.Value, target: str | frozenset[str] | None) -> list[TofuUnit]:
+    """`evaluate_tofu_units` on an evaluation already open: *units_proxy*
+    is its `deployment.tofuUnits`. A set of names reads only those units."""
+    declared: JsonValue
+    if isinstance(target, frozenset):
+        names = await units_proxy.attr_names()
+        unknown = sorted(target - set(names))
+        if unknown:
+            known = ", ".join(sorted(names)) or "none"
+            raise ValueError(f'no deployment unit with class "tf" named {", ".join(unknown)}. Declared: {known}')
+        wanted = sorted(target)
+        with timed_stage("tofu: to_python the named units"):
+            declared = {name: await units_proxy.attr(name).to_python() for name in wanted}
+    else:
         with timed_stage("tofu: to_python(deployment.tofuUnits)"):
             declared = await units_proxy.to_python()
         if not isinstance(declared, dict):
             raise TypeError("deployment.tofuUnits did not evaluate to an object")
-
-        if isinstance(target, frozenset):
-            unknown = sorted(target - set(declared))
-            if unknown:
-                known = ", ".join(sorted(declared)) or "none"
-                raise ValueError(f'no deployment unit with class "tf" named {", ".join(unknown)}. Declared: {known}')
-            wanted = sorted(target)
-        elif target is None:
+        if target is None:
             wanted = list(declared)
         else:
             entry = declared.get(target)
@@ -887,18 +899,18 @@ async def evaluate_tofu_units(
                 raise TypeError(f"deployment.tofuUnits.{target}.dependencies is not a list")
             wanted = [*(str(name) for name in dependencies), target]
 
-        # One realise per path, and the build happens here rather than at the
-        # first subprocess. A failure to build is a Nix error with a Nix
-        # message; a missing store path at `tofu init` time is a confusing
-        # one.
-        with timed_stage("tofu: realise(configFile, jsonSchema, tofu)"):
-            for name in wanted:
-                unit_proxy = units_proxy.attr(name)
-                await unit_proxy.attr("configFile").realise_string()
-                await unit_proxy.attr("jsonSchema").realise_string()
-                await unit_proxy.attr("tofu").realise_string()
+    # One realise per path, and the build happens here rather than at the
+    # first subprocess. A failure to build is a Nix error with a Nix
+    # message; a missing store path at `tofu init` time is a confusing
+    # one.
+    with timed_stage("tofu: realise(configFile, jsonSchema, tofu)"):
+        for name in wanted:
+            unit_proxy = units_proxy.attr(name)
+            await unit_proxy.attr("configFile").realise_string()
+            await unit_proxy.attr("jsonSchema").realise_string()
+            await unit_proxy.attr("tofu").realise_string()
 
-        return [TofuUnit.model_validate(declared[name]) for name in wanted]
+    return [TofuUnit.model_validate(declared[name]) for name in wanted]
 
 
 def _unpack_gitops_target(
@@ -1155,6 +1167,7 @@ async def evaluate_kubeapply_config(
     *,
     cache: bool = False,
     exclude: Sequence[str] = (),
+    tofu_units: bool = False,
 ) -> KubeApplyConfigResult:
     """Resolve the object list `ekn kubeapply` should apply, plus the
     `ekn.environment`/`ekn.resourcePriority` `apply_and_prune` needs
@@ -1179,6 +1192,10 @@ async def evaluate_kubeapply_config(
     `cache` adds the cache push's paths from this evaluation. A second
     evaluation reads the working tree again, and an edit between the two
     pushed one manifest and applied another (#1130).
+
+    `tofu_units` adds the `tf` units the objects ship, for the schema check
+    before the apply, from this evaluation: a second one cost 14-18 s on a
+    test environment (2026-12-01).
     """
     if targets and exclude:
         raise ValueError("exclude and targets do not combine: name the units to apply, or the units to leave out")
@@ -1231,6 +1248,7 @@ async def evaluate_kubeapply_config(
         # is the right way round -- a version that cannot express the answer
         # must not be read as "any cluster will do".
         cluster_uid = await ekn_opts.attr("clusterUid").to_python() if await ekn_opts.has_attr("clusterUid") else None
+        shipped = shipped_units(obj for group in groups for obj in group["objects"]) if tofu_units else set()
         pre_apply_command = None
         if await ekn_opts.has_attr("preApplyCommand"):
             declared_command = ekn_opts.attr("preApplyCommand")
@@ -1259,6 +1277,9 @@ async def evaluate_kubeapply_config(
                 "preApplyCommand": pre_apply_command,
                 "clusterUid": cluster_uid,
                 "cache": await _cache_config(proxy, named=_named_paths(groups)) if cache else None,
+                "shipped_tofu_units": await _tofu_units(deployment.attr("tofuUnits"), frozenset(shipped))
+                if shipped
+                else [],
             }
         )
 

@@ -25,10 +25,9 @@ from pydantic import ValidationError
 from ekn import cachepush, clusterfence, enginepause, fastcache, livestate, schemagate, seeds, storecheck
 from ekn.engine import DELIVERY_MANAGERS, ENVIRONMENT_LABEL, apply_and_prune, converge_direct, prune_generation
 from ekn.errors import EknError
-from ekn.eval import Instance, evaluate_kubeapply_config, evaluate_tofu_units, timed_stage
+from ekn.eval import Instance, evaluate_kubeapply_config, timed_stage
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
 from ekn.sops import ensure_age_identities, maybe_decrypt
-from ekn.tofuschema import shipped_units
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
@@ -577,7 +576,11 @@ async def kubeapply(
         try:
             with timed_stage("kubeapply: evaluate"):
                 cfg = await evaluate_kubeapply_config(
-                    instance, options.targets, cache=options.cache_push, exclude=options.exclude
+                    instance,
+                    options.targets,
+                    cache=options.cache_push,
+                    exclude=options.exclude,
+                    tofu_units=not options.skip_schema_check,
                 )
         except ValidationError as exc:
             msg = f"invalid kubeapply config: {exc}"
@@ -589,9 +592,11 @@ async def kubeapply(
         if not options.skip_schema_check:
             # Before the push and the fence: it needs no cluster, so a unit
             # that would fail inside the cluster stops the apply before
-            # anything is touched.
+            # anything is touched. Something in the cluster runs each unit an
+            # object names in `ekn.dev/tofu-units`, so this apply is the last
+            # point where a broken config.tf.json can be refused.
             with timed_stage("kubeapply: check the shipped tofu units"):
-                await _check_shipped_tofu_units(instance, cfg.objects)
+                await schemagate.check_tofu_units(cfg.shipped_tofu_units)
 
         # Before the push, not only before the apply. The hook exists for a
         # path `ekn.cacheTo` cannot place, so it has to be able to repair
@@ -640,22 +645,3 @@ async def kubeapply(
                 assume_unchanged=options.assume_unchanged,
                 ready_seconds=options.ready_seconds,
             )
-
-
-async def _check_shipped_tofu_units(instance: Instance, objects: list[dict[str, Any]]) -> None:
-    """Check each tf unit an object being applied names in `ekn.dev/tofu-units`.
-
-    Something in the cluster runs those units, so this apply is the last
-    point where a broken config.tf.json can be refused before it does.
-    """
-    names = shipped_units(objects)
-    if not names:
-        return
-    try:
-        units = await evaluate_tofu_units(instance, frozenset(names))
-    except ValidationError as exc:
-        msg = f"invalid tofu units: {exc}"
-        raise KubeApplyError(msg) from exc
-    except ValueError as exc:
-        raise KubeApplyError(str(exc)) from exc
-    await schemagate.check_tofu_units(units)
