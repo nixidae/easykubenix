@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 import anyio
 import kr8s
 import structlog
-from kappy.apply import CLUSTER_SCOPED, KindNotServedError, ObjectKey, build_object, list_when_ready
+from kappy.apply import CLUSTER_SCOPED, KindNotServedError, ObjectKey, build_object, each_bounded, list_when_ready
 
 from ekn.engine import ENVIRONMENT_LABEL, UNIT_LABEL
 
@@ -215,21 +215,25 @@ async def sweep(
 
     A 429 or 503 is listed again (`kappy.apply.list_when_ready`) until
     `SWEEP_RETRY_SECONDS` after the sweep began, and then raised.
+
+    The LISTs go `kappy.apply.LIST_CONCURRENCY` at once.
     """
-    live: dict[ObjectKey, LiveObject] = {}
     params = dict(CACHED_LIST)
     if selector:
         params["labelSelector"] = selector
     deadline = clock() + SWEEP_RETRY_SECONDS
+    served: list[tuple[str, type[APIObject]]] = []
     for kind, api_version in sorted(set(kinds)):
         try:
-            cls = type(await build_object({"kind": kind, "apiVersion": api_version}, api))
+            served.append((kind, type(await build_object({"kind": kind, "apiVersion": api_version}, api))))
         except KindNotServedError:
             _log.debug("not sweeping unserved kind", kind=kind, api_version=api_version)
-            continue
+
+    async def swept(entry: tuple[str, type[APIObject]]) -> list[LiveObject]:
+        kind, cls = entry
 
         # `Any`: a JSON body of no fixed shape, read defensively below.
-        async def listed(cls: type[APIObject] = cls) -> Any:
+        async def listed() -> Any:
             async with api.call_api(
                 method="GET",
                 version=cls.version,
@@ -245,13 +249,14 @@ async def sweep(
             status = exc.response.status_code if exc.response is not None else None
             if status not in _UNSWEEPABLE:
                 raise
-            _log.debug("kind not swept", kind=kind, api_version=api_version, status=status)
-            continue
+            _log.debug("kind not swept", kind=kind, version=cls.version, status=status)
+            return []
         items = payload.get("items") if isinstance(payload, dict) else None
-        for item in items if isinstance(items, list) else []:
-            if isinstance(item, dict):
-                obj = _live_object(kind, item)
-                live[obj.key] = obj
+        return [
+            _live_object(kind, item) for item in (items if isinstance(items, list) else []) if isinstance(item, dict)
+        ]
+
+    live = {obj.key: obj for objects in await each_bounded(served, swept) for obj in objects}
     _log.debug("swept", kinds=len(set(kinds)), objects=len(live), selector=selector)
     return live
 

@@ -13,7 +13,7 @@ import pytest
 
 # The same API server double the apply suite uses, so one description of a
 # cluster serves the sweep, the apply and the prune.
-from kappy.apply import RETRY_JITTER, ObjectKey
+from kappy.apply import LIST_CONCURRENCY, RETRY_JITTER, ObjectKey
 from kappy.testing import FakeApi
 
 from ekn.livestate import (
@@ -324,6 +324,25 @@ class TestTheSweep:
         await sweep(api.as_api(), [*KINDS, *KINDS])
 
         assert api.swept == ["VerticalPodAutoscaler"]
+
+    async def test_the_kinds_are_listed_at_once_up_to_the_bound(self) -> None:
+        """One LIST against sg1 is two round trips: 122 kinds one at a time took 2.8 s."""
+        resources: list[Resource] = [
+            {
+                "version": "livestate.test/v1",
+                "kind": f"Widget{n}",
+                "name": f"widget{n}s",
+                "singularName": f"widget{n}",
+                "namespaced": True,
+            }
+            for n in range(3 * LIST_CONCURRENCY)
+        ]
+        api = FakeApi(resources=resources, listed=[ObjectKey("default", "Widget0", "w")], list_seconds=0.01)
+
+        state = await sweep(api.as_api(), [(r["kind"], r["version"]) for r in resources])
+
+        assert api.most_in_flight == LIST_CONCURRENCY
+        assert list(state) == [ObjectKey("default", "Widget0", "w")]
 
 
 def initializing(retry_after: int | None = None) -> kr8s.ServerError:
