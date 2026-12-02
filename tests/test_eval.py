@@ -602,16 +602,27 @@ class TestRoot:
         assert identity.cluster_uid is None
         assert identity.build_store is None
 
+    @staticmethod
+    def _drv(name: str) -> str:
+        return f'(derivation {{ name = "{name}"; system = builtins.currentSystem; builder = "/bin/sh"; args = [ "-c" "echo > $out" ]; }}).outPath'
+
     async def test_building_in_sends_builds_to_that_store(self) -> None:
-        # A dummy store builds nothing: the same derivation builds outside
-        # the block and fails inside it.
-        drv = '(derivation { name = "ekn-building-in"; system = builtins.currentSystem; builder = "/bin/sh"; args = [ "-c" "echo > $out" ]; }).outPath'
+        # A dummy store builds nothing: the derivation builds outside the
+        # block and its twin, which no store holds, fails inside it.
         async with _evaluator() as eval_:
-            assert (await (await eval_.expr(drv)).realise_string()).startswith("/nix/store/")
+            assert (await (await eval_.expr(self._drv("ekn-building-in"))).realise_string()).startswith("/nix/store/")
         with building_in("dummy://"):
             async with _evaluator() as eval_:
                 with pytest.raises(NixError):
-                    await (await eval_.expr(drv + ' + "-2"')).realise_string()
+                    await (await eval_.expr(self._drv("ekn-building-in-never-built"))).realise_string()
+
+    async def test_building_in_reads_an_output_the_local_store_holds(self) -> None:
+        """The build store is not asked for it (huggorm's nix-ifd-reads-the-eval-store.patch)."""
+        async with _evaluator() as eval_:
+            built = await (await eval_.expr(self._drv("ekn-building-in-held"))).realise_string()
+        with building_in("dummy://"):
+            async with _evaluator() as eval_:
+                assert await (await eval_.expr(self._drv("ekn-building-in-held"))).realise_string() == built
 
     async def test_building_in_trusts_the_build_store_s_keys(self) -> None:
         # The copy back checks signatures, and Nix gives it no switch.
