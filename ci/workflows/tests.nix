@@ -52,27 +52,11 @@
         name = "Build checks";
         run = "nix build --file ./checks.nix all --no-link --print-build-logs";
       }
-      {
-        name = "Validate against real kube-apiserver";
-        run = "nix run --file ./nix packages.validationScript";
-      }
+      # Not sandboxed yet: the suite evaluates Nix, runs git and fetches charts
+      # (nixidae/nixidae#1776). Lint, format and types are in `all`.
       {
         name = "Run tests";
         run = "nix-shell --run 'python3 -m pytest -v --no-header'";
-      }
-      # `ekn/` is this repository's Python source, and nothing else lints or
-      # type-checks it.
-      {
-        name = "Lint";
-        run = "nix-shell --run 'ruff check --config ruff-strict.toml'";
-      }
-      {
-        name = "Check Python formatting";
-        run = "nix-shell --run 'ruff format --check'";
-      }
-      {
-        name = "Check types";
-        run = "nix-shell --run 'zuban mypy'";
       }
     ];
   };

@@ -4,6 +4,7 @@
   pkgs ? import sources.nixpkgs {
     inherit system;
     config.allowUnfree = true;
+    overlays = [ (import ./shared/nix-master.nix sources.nix-master) ];
   },
 }:
 let
@@ -313,6 +314,8 @@ let
     find . -type f -name '*.nix' -print0 | sort -z | xargs -0 nixfmt --check
     touch "$out"
   '';
+
+  pythonChecks = pkgs.callPackages ./python-checks.nix { inherit (root.passthru) eknDevEnv; };
 in
 {
   inherit
@@ -342,6 +345,7 @@ in
   };
 
   checks = examples.checks // {
+    inherit (pythonChecks) lint format types;
     inherit
       package-ref
       ekn-sandbox
@@ -372,6 +376,9 @@ in
         validation-e2e
         bootstrap-validation-e2e
         schema-check
+        pythonChecks.lint
+        pythonChecks.format
+        pythonChecks.types
       ];
     } "printf '%s\\n' $checks > $out";
   };
