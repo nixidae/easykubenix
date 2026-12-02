@@ -407,7 +407,8 @@ class TestAgainstAnApply:
             listed=[
                 ObjectKey("default", "VerticalPodAutoscaler", "vpa"),
                 ObjectKey("default", "VerticalPodAutoscaler", "stale"),
-            ]
+            ],
+            labels={"ekn.dev/environment": "prod"},
         )
         store.live = await sweep_of(api)
 
