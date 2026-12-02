@@ -1073,11 +1073,11 @@ async def _whole_instance_group(
                 raise _unknown_unit(name, declared)
     generated = await _read(kubernetes.attr("generated"), realise=realise)
     if not isinstance(generated, list):
-        raise ValueError("kubernetes.generated did not evaluate to a list")
+        raise ValueError("kubernetes.generated did not evaluate to a list")  # noqa: TRY004 -- callers report a ValueError as a bad configuration
     with timed_stage("kubeapply: to_python the raw files"):
         raw_files = await kubernetes.attr("rawFiles").to_python()
     if not isinstance(raw_files, list):
-        raise ValueError("kubernetes.rawFiles did not evaluate to a list")
+        raise ValueError("kubernetes.rawFiles did not evaluate to a list")  # noqa: TRY004 -- callers report a ValueError as a bad configuration
     raw_file_paths: list[tuple[str, str | None]] = []
     for entry in raw_files:
         if not isinstance(entry, dict):

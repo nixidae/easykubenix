@@ -59,9 +59,7 @@ core, 27 s on 4, 25 s on 8, 22 s on 16, with CPU time up by half.
 """
 
 
-def eval_settings(
-    requested: Mapping[str, str] | None, *, ambient: str | None, override: str | None
-) -> dict[str, str]:
+def eval_settings(requested: Mapping[str, str] | None, *, ambient: str | None, override: str | None) -> dict[str, str]:
     """*requested* with `eval-cores` filled in where nothing chose it.
 
     *ambient* is the process value (`get_setting`): `None` on a Nix without

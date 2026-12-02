@@ -82,9 +82,10 @@ def test_a_provider_already_installed_keeps_the_spans(spans: InMemorySpanExporte
     assert other.get_finished_spans() == ()
 
 
-def test_a_daemon_operation_carries_the_current_span(spans: InMemorySpanExporter) -> None:
+@pytest.mark.usefixtures("spans")
+def test_a_daemon_operation_carries_the_current_span() -> None:
     # What huggorm asks as each call starts. `huggorm/tests/test_traceparent.py` proves it reaches the daemon.
-    source = _runtime._TRACEPARENT  # noqa: SLF001
+    source = _runtime._TRACEPARENT
     assert source is not None
     with timed_stage("build"):
         current = trace.get_current_span().get_span_context()
