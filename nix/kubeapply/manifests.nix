@@ -7,8 +7,8 @@
 # Three generations of one configuration, plus two sets that no prune of
 # those three may touch:
 #
-#   gen1    everything, plus two objects the next generation drops
-#   gen2    gen1 without them, so the apply has to prune exactly those two
+#   gen1    everything, plus three objects the next generation drops
+#   gen2    gen1 without them, so the apply has to prune exactly those three
 #   gen3    gen2 without its last WidgetPart, which is the documented
 #           prune gap -- see `apply_and_prune`'s docstring
 #   other   a second environment in a namespace of its own
@@ -72,9 +72,9 @@ let
     kubernetes.apiMappings.WidgetPart = apiVersion;
   };
 
-  # What every generation carries. Five kinds over four barriers: the
-  # Namespace first, the CRD before anything of its kind, and the
-  # WidgetParts last at DEFAULT_BARRIER_PRIORITY.
+  # What every generation carries: the Namespace first, the CRD before
+  # anything of its kind, and the WidgetParts last at
+  # DEFAULT_BARRIER_PRIORITY.
   common = {
     imports = [ widgetPartMapping ];
 
@@ -84,6 +84,7 @@ let
 
     kubernetes.objects = {
       none.Namespace.${namespace} = { };
+      none.ClusterRole.ekn-kubeapply-kept.rules = [ ];
 
       ${namespace} = {
         ConfigMap.settings.data.greeting = "hello";
@@ -217,11 +218,13 @@ in
   modules = {
     gen1 = {
       imports = [ common ];
+      # The cluster-scoped object gen2 drops: its delete names no namespace.
+      kubernetes.objects.none.ClusterRole.ekn-kubeapply-stale.rules = [ ];
       kubernetes.objects.${namespace} = {
-        # The two objects gen2 drops: one builtin kind and one custom kind.
-        # The custom one is the point -- pruning lists a kind back through
-        # the class the apply built for it, and only a CRD gets that class
-        # from `discover`.
+        # The two namespaced objects gen2 drops: one builtin kind and one
+        # custom kind. The custom one is the point -- pruning lists a kind
+        # back through the class the apply built for it, and only a CRD gets
+        # that class from `discover`.
         ConfigMap.stale.data.greeting = "goodbye";
         WidgetPart.beta.spec.size = 2;
         WidgetPart.alpha.spec.size = 1;

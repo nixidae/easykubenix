@@ -47,7 +47,7 @@ UNIT_LABEL = "ekn.dev/deployment-unit"
 # The kinds each generation puts on the cluster, by the name kubectl knows
 # them as.  `widget-parts` is the plural of the custom kind; asking for it by
 # that name is itself part of the test, since only a served CRD resolves it.
-RESOURCES = ("namespaces", "configmaps", "crds", "deployments", "widget-parts")
+RESOURCES = ("namespaces", "clusterroles", "configmaps", "crds", "deployments", "widget-parts")
 
 
 def selector(environment: str, unit: str | None = None, hand_applied: tuple[str, ...] = ()) -> str:
@@ -187,7 +187,9 @@ async def check_first_apply(cp: Machine, settings: dict[str, Any]) -> None:
         keys(
             {
                 ("Namespace", "none", namespace),
+                ("ClusterRole", "none", "ekn-kubeapply-kept"),
                 ("ConfigMap", namespace, "settings"),
+                ("ClusterRole", "none", "ekn-kubeapply-stale"),
                 ("ConfigMap", namespace, "stale"),
                 ("CustomResourceDefinition", "none", "widget-parts.ekn.example.com"),
                 ("Deployment", namespace, "probe"),
@@ -276,6 +278,7 @@ async def check_unit_prune(cp: Machine, settings: dict[str, Any]) -> None:
         keys(
             {
                 ("Namespace", "none", namespace),
+                ("ClusterRole", "none", "ekn-kubeapply-kept"),
                 ("ConfigMap", namespace, "settings"),
                 ("CustomResourceDefinition", "none", "widget-parts.ekn.example.com"),
                 ("Deployment", namespace, "probe"),
@@ -421,6 +424,7 @@ async def check_prune(cp: Machine, settings: dict[str, Any]) -> None:
         keys(
             {
                 ("Namespace", "none", namespace),
+                ("ClusterRole", "none", "ekn-kubeapply-kept"),
                 ("ConfigMap", namespace, "settings"),
                 ("CustomResourceDefinition", "none", "widget-parts.ekn.example.com"),
                 ("Deployment", namespace, "probe"),
@@ -480,6 +484,7 @@ async def check_prune_gap(cp: Machine, settings: dict[str, Any]) -> None:
         keys(
             {
                 ("Namespace", "none", namespace),
+                ("ClusterRole", "none", "ekn-kubeapply-kept"),
                 ("ConfigMap", namespace, "settings"),
                 ("CustomResourceDefinition", "none", "widget-parts.ekn.example.com"),
                 ("Deployment", namespace, "probe"),
