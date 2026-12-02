@@ -539,6 +539,7 @@ async def _evaluator() -> AsyncGenerator[nix.Evaluator]:
         print_build_logs=_PRINT_BUILD_LOGS.get(),
         settings=_profiler_eval_settings(),
         build_store=_BUILD_STORE.get(),
+        eval_cores=os.environ.get("EKN_EVAL_CORES"),
     ) as eval_:
         yield eval_
 

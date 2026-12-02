@@ -16,13 +16,14 @@ import sys
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from huggorm import (
     AsyncSession,
     StorePath,
     enable_experimental_feature,
     filter_ansi_escapes,
+    get_setting,
     is_experimental_feature,
     load_config,
     parse_flake_ref,
@@ -49,6 +50,36 @@ _RES_BUILD_LOG_LINE = 101
 
 #: What `ekn` needs Nix to accept: the set its evaluator has always had.
 EXPERIMENTAL_FEATURES = ("flakes", "nix-command", "ca-derivations", "dynamic-derivations", "recursive-nix")
+
+EVAL_CORES: Final = "8"
+"""Evaluator threads ekn asks for where nothing else chose. Nix's default is 1.
+
+sg1's render (nixidae/nixidae#1755), same output each run: 42 s on 1
+core, 27 s on 4, 25 s on 8, 22 s on 16, with CPU time up by half.
+"""
+
+
+def eval_settings(
+    requested: Mapping[str, str] | None, *, ambient: str | None, override: str | None
+) -> dict[str, str]:
+    """*requested* with `eval-cores` filled in where nothing chose it.
+
+    *ambient* is the process value (`get_setting`): `None` on a Nix without
+    parallel evaluation, where the name would raise `UsageError`. A value
+    other than Nix's default 1 is the host's choice and stays. *override*
+    is `EKN_EVAL_CORES`. The profiler gets one core: its stacks are per
+    thread.
+    """
+    settings = dict(requested or {})
+    if ambient is None or "eval-cores" in settings:
+        return settings
+    if override:
+        settings["eval-cores"] = override
+    elif "eval-profiler" in settings:
+        settings["eval-cores"] = "1"
+    elif ambient == "1":
+        settings["eval-cores"] = EVAL_CORES
+    return settings
 
 
 @cache
@@ -237,6 +268,7 @@ async def evaluator(
     print_build_logs: bool = False,
     settings: Mapping[str, str] | None = None,
     build_store: str | None = None,
+    eval_cores: str | None = None,
 ) -> AsyncIterator[Evaluator]:
     """Open an `Evaluator`, and route its log to stderr while it is open.
 
@@ -248,14 +280,17 @@ async def evaluator(
 
     `build_store`, a store URI, builds there instead: Nix's `--eval-store`
     split, with this session's default store as the eval store.
+
+    `eval_cores` overrides the evaluator threads (`eval_settings`).
     """
     _configure_process()
+    settings = eval_settings(settings, ambient=get_setting("eval-cores"), override=eval_cores)
     level = max(LEVELS.index(verbosity), _WARN)
     set_default_verbosity(level)
     async with AsyncSession() as session:
         store = session.store()
         builder = session.store(build_store) if build_store else None
-        state = session.eval(store, dict(settings) if settings else None, builder)
+        state = session.eval(store, settings or None, builder)
         await register_yaml_primops(state)
         printer = print_record if print_build_logs else print_warning
         async with session.forward(state, printer, level=level):
