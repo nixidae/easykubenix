@@ -6,6 +6,7 @@
   pkgs ? import sources.nixpkgs {
     inherit system;
     config.allowUnfree = true;
+    overlays = [ (import ./nix/shared/nix-master.nix sources.nix-master) ];
   },
   # The nanopynix lane `ekn` evaluates with: a key of
   # `nanopynix.lanes`, such as `determinate` for Determinate Nix.
