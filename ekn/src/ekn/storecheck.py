@@ -99,7 +99,10 @@ STORE_DIR = "/nix/store"
 # Nix's base-32 alphabet: a package placeholder's `e` hash is never a path.
 STORE_PATH = re.compile(rf"{STORE_DIR}/([0-9abcdfghijklmnpqrsvwxyz]{{32}}-[A-Za-z0-9._+?=-]*)")
 
-DEFAULT_JOBS = 16
+DEFAULT_JOBS = 32
+"""Queries the walk has in flight. Each is one round trip, 9.4 ms to sg1's
+pynixd: 4030 paths took 2.7 s at 16, 1.7 s at 32, and 1.7 s at 64 with the
+slowest answers queued to 260 ms (nixidae/nixidae#1755)."""
 # Chunks in flight between the two stores of one `resend_unsigned` copy.
 _PIPE_CHUNKS = 16
 
@@ -507,7 +510,7 @@ def size_store_pool() -> None:
     The program that owns the process calls it before its first store call:
     huggorm refuses to resize a running pool. At huggorm's default of 4, the
     walk ran 4 queries at a time: against sg1's pynixd, 3975 paths took
-    12.5 s on 4 threads and 3.2 s on 16.
+    12.5 s on 4 threads and 3.2 s on 16. See `DEFAULT_JOBS` for more.
     """
     huggorm.set_pool_size(DEFAULT_JOBS)
 
