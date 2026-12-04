@@ -24,6 +24,8 @@
   registry,
 }:
 let
+  licenses = import ./tofuProviderLicenses.nix;
+
   # A provider as the registry ships it: a prebuilt zip, not a Go build.
   #
   # The install path is the one `-plugin-dir` expects, and it is load-bearing
@@ -39,10 +41,19 @@ let
       url,
       sha256,
       registryHost ? "registry.opentofu.org",
+      # An SPDX identifier, from `tofuProviderLicenses.nix`.
+      license ? licenses."${owner}/${repo}" or null,
     }:
     let
       inherit (pkgs.stdenv.hostPlatform.go) GOARCH GOOS;
       installPath = "$out/libexec/terraform-providers/${registryHost}/${owner}/${repo}/${version}/${GOOS}_${GOARCH}";
+      # The GitHub repository a release download comes from, which is not
+      # always the registry name: hashicorp/random downloads from opentofu's fork.
+      sourceRepository =
+        let
+          found = builtins.match "https://github.com/([^/]+/[^/]+)/releases/.*" url;
+        in
+        if found == null then null else lib.head found;
     in
     pkgs.stdenvNoCC.mkDerivation {
       pname = "terraform-provider-${owner}-${repo}";
@@ -75,6 +86,12 @@ let
       meta = {
         description = "OpenTofu provider ${owner}/${repo}";
         platforms = lib.platforms.unix;
+      }
+      // lib.optionalAttrs (license != null) {
+        license = lib.getLicenseFromSpdxIdOr license license;
+      }
+      // lib.optionalAttrs (sourceRepository != null) {
+        homepage = "https://github.com/${sourceRepository}";
       };
     }
   );
