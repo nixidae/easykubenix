@@ -24,8 +24,6 @@
   registry,
 }:
 let
-  licenses = import ./tofuProviderLicenses.nix;
-
   # A provider as the registry ships it: a prebuilt zip, not a Go build.
   #
   # The install path is the one `-plugin-dir` expects, and it is load-bearing
@@ -41,8 +39,6 @@ let
       url,
       sha256,
       registryHost ? "registry.opentofu.org",
-      # An SPDX identifier, from `tofuProviderLicenses.nix`.
-      license ? licenses."${owner}/${repo}" or null,
     }:
     let
       inherit (pkgs.stdenv.hostPlatform.go) GOARCH GOOS;
@@ -83,12 +79,11 @@ let
         };
       };
 
+      # No license: the registry index names none. pynix's SBOM reads it from
+      # the release tag's license files (pynix._impl._sbom_source_license).
       meta = {
         description = "OpenTofu provider ${owner}/${repo}";
         platforms = lib.platforms.unix;
-      }
-      // lib.optionalAttrs (license != null) {
-        license = lib.getLicenseFromSpdxIdOr license license;
       }
       // lib.optionalAttrs (sourceRepository != null) {
         homepage = "https://github.com/${sourceRepository}";
