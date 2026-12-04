@@ -588,6 +588,11 @@ class TestRoot:
             names.append(metadata["name"])
         assert names == ["day2"]
 
+    async def test_kubeapply_finds_a_shipped_unit_on_the_root(self) -> None:
+        # The root declares the `tf` units; its cluster unit declares none.
+        config = await evaluate_kubeapply_config(Instance(NIX_TEST_FILE, attr_path="rootConfig"), [], tofu_units=True)
+        assert [unit.name for unit in config.shipped_tofu_units] == ["day2"]
+
     async def test_a_roots_identity_is_its_clusters(self) -> None:
         identity = await evaluate_identity(Instance(NIX_TEST_FILE, attr_path="rootWithClusterUid"))
         assert identity == Identity(

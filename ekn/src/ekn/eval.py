@@ -1232,8 +1232,9 @@ async def evaluate_kubeapply_config(
         raise ValueError("exclude and targets do not combine: name the units to apply, or the units to leave out")
     async with _evaluator() as eval_:
         with timed_stage("kubeapply: evaluate the configuration"):
-            proxy = await _resolve_proxy(eval_, instance)
-            proxy = await _kubernetes_config(proxy)
+            root, proxy = await _root_and_cluster(await _resolve_proxy(eval_, instance))
+        # A root declares the `tf` units, not its cluster unit (easykubenix/root.nix).
+        tofu_units_proxy = (root or proxy).attr("deployment").attr("tofuUnits")
 
         environment = await proxy.attr("ekn").attr("environment").to_python()
 
@@ -1308,9 +1309,7 @@ async def evaluate_kubeapply_config(
                 "preApplyCommand": pre_apply_command,
                 "clusterUid": cluster_uid,
                 "cache": await _cache_config(proxy, named=_named_paths(groups)) if cache else None,
-                "shipped_tofu_units": await _tofu_units(deployment.attr("tofuUnits"), frozenset(shipped))
-                if shipped
-                else [],
+                "shipped_tofu_units": await _tofu_units(tofu_units_proxy, frozenset(shipped)) if shipped else [],
             }
         )
 
