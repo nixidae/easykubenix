@@ -209,5 +209,22 @@ def test_an_unimplemented_library_call_is_unsupported(rule: str, reason: str) ->
     assert run(rule) == Unsupported(reason)
 
 
+@pytest.mark.parametrize(
+    ("rule", "expected"),
+    [
+        ("{'a': 1} != null", TRUE),
+        ("[1] != null", TRUE),
+        ("null != null", FALSE),
+        ("{'a': 1} != {'a': 1}", FALSE),
+        ("{'a': 1} != {'a': 2}", TRUE),
+        ("[1] != [2]", TRUE),
+        ("1 != 1", FALSE),
+        ("'a' != 'b'", TRUE),
+    ],
+)
+def test_not_equal_is_not_equal(rule: str, expected: celtypes.BoolType) -> None:
+    assert run(rule) == expected
+
+
 def test_a_real_error_in_an_implemented_call_is_an_error() -> None:
     assert isinstance(run("['a'].all(c, cidr(c).prefixLength() > 0)"), CELEvalError)

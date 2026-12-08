@@ -27,7 +27,7 @@ import celpy
 from celpy import celtypes
 from celpy.adapter import json_to_cel
 from celpy.celparser import CELParseError
-from celpy.evaluation import CELEvalError
+from celpy.evaluation import CELEvalError, bool_eq
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -345,9 +345,24 @@ def cel_contains_cidr(value: object, other: object) -> celtypes.BoolType | CELEv
     )
 
 
-#: The IP and CIDR libraries, by CEL name. `string(<IP or CIDR>)` needs no
-#: entry: celpy's `string` is `str`, which calls `__str__`.
+def cel_not_equal(a: Result, b: Result) -> Result:
+    """`!=` as the negation of `==`, which cel-go defines it as.
+
+    cel-python 0.5.0's `MapType.__ne__` and `ListType.__ne__` raise "no such
+    overload" against null, where their `__eq__` answers false. So
+    `self.tlsConfig != null`, a rule Kamaji's DataStore CRD carries, fails
+    here and passes on an API server.
+    """
+    equal = bool_eq(a, b)
+    if isinstance(equal, CELEvalError):
+        return equal
+    return celtypes.BoolType(not equal)
+
+
+#: `!=`, and the IP and CIDR libraries, by CEL name. `string(<IP or CIDR>)`
+#: needs no entry: celpy's `string` is `str`, which calls `__str__`.
 KUBERNETES_FUNCTIONS: Final[dict[str, Callable[..., object]]] = {
+    "_!=_": cel_not_equal,
     "ip": cel_ip,
     "isIP": cel_is_ip,
     "isCanonical": cel_is_canonical,
