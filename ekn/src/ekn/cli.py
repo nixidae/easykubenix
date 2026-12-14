@@ -22,7 +22,19 @@ from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import TypeAdapter, ValidationError
 
-from ekn import cachepush, clusterfence, fastcache, kubeapply, schemagate, seeds, stdio, storecheck, tracing, worktree
+from ekn import (
+    cachepush,
+    clusterfence,
+    fastcache,
+    kubeapply,
+    kubeclient,
+    schemagate,
+    seeds,
+    stdio,
+    storecheck,
+    tracing,
+    worktree,
+)
 from ekn._cli import Command, build_parser, complete, dispatch, opt, pos
 from ekn.clusterdiff import cluster_diff
 from ekn.engine import (
@@ -643,7 +655,7 @@ class Validate(AttrCommand):
         ) as plane:
             _log.info("applying manifests")
             objects = await prepare_validation_objects(manifest_path, novalidate_keys)
-            kr8s_api = await kr8s.asyncio.api(kubeconfig=plane.kubeconfig)
+            kr8s_api = await kubeclient.api(kubeconfig=str(plane.kubeconfig))
             try:
                 await apply_and_prune(
                     objects,
@@ -705,7 +717,7 @@ class SchemaCheck(FencedCommand):
     ) -> None:
         declared, kubernetes_version = cfg.cluster_uid, cfg.kubernetes_version
         try:
-            api = await kr8s.asyncio.api()
+            api = await kubeclient.api()
             uid = await clusterfence.require(
                 api, declared, environment=environment, override=self.i_dont_know_which_cluster_this_is
             )
@@ -1414,7 +1426,7 @@ class Secrets(UnitTargets, FencedCommand):
 
         api: kr8s.asyncio.Api | None = None
         try:
-            api = await kr8s.asyncio.api()
+            api = await kubeclient.api()
         except Exception:
             # Any failure to reach a cluster means the same thing here, and
             # it is not an error: the point of this command is to answer
@@ -1463,7 +1475,7 @@ class ClusterDiff(UnitTargets, FencedCommand):
             for obj in cfg.objects
             if not (self.skip_crds and obj.get("kind") == "CustomResourceDefinition")
         ]
-        api = await kr8s.asyncio.api()
+        api = await kubeclient.api()
         await self._fence(api, cfg)
         try:
             diff_output = await cluster_diff(objects, api=api, skip_crds=self.skip_crds)
@@ -1528,7 +1540,7 @@ class Reclaim(UnitTargets, FencedCommand):
         old = self.field_manager_from or [FIELD_MANAGER]
         if new in set(old):
             raise SystemExit(f"refusing to reclaim {new!r} onto itself; --field-manager-from names the *old* manager")
-        api = await kr8s.asyncio.api()
+        api = await kubeclient.api()
         await self._fence(api, cfg)
         try:
             changed = await reclaim(cfg.objects, api, old=old, new=new, dry_run=self.dry_run)
@@ -1717,7 +1729,7 @@ class ApplyManifest(Command):
             }
 
         objects = await prepare_validation_objects(str(self.manifest_file), novalidate_keys)
-        api = await kr8s.asyncio.api()
+        api = await kubeclient.api()
         cache = (
             await kubeapply.open_apply_cache(
                 api,

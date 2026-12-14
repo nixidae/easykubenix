@@ -200,7 +200,7 @@ class TestTheCommand:
 
         monkeypatch.setattr(cli_module, "evaluate_kubeapply_config", _evaluate)
         monkeypatch.setattr(cli_module, "reclaim", _reclaim)
-        monkeypatch.setattr("kr8s.asyncio.api", _api)
+        monkeypatch.setattr("ekn.kubeclient.api", _api)
         monkeypatch.setattr("ekn.clusterfence.read_cluster_id", _cluster_id)
 
     async def test_the_default_source_is_ekn(self, monkeypatch: Any) -> None:

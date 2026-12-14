@@ -141,7 +141,7 @@ async def test_clusterdiff_filters_before_decryption_and_keeps_cluster_fence(
 
     monkeypatch.setattr(cli, "evaluate_kubeapply_config", evaluate)
     monkeypatch.setattr(cli, "maybe_decrypt", decrypt)
-    monkeypatch.setattr("kr8s.asyncio.api", connect)
+    monkeypatch.setattr("ekn.kubeclient.api", connect)
     monkeypatch.setattr(cli.ClusterDiff, "_fence", fence)
     monkeypatch.setattr(cli, "cluster_diff", diff)
     await cli.ClusterDiff(file=".", skip_crds=skip_crds).run()

@@ -15,14 +15,13 @@ from pathlib import Path as _Path
 from typing import TYPE_CHECKING, Any
 
 import anyio
-import kr8s.asyncio
 import structlog
 from kappy.converge import DEFAULT_CONCURRENCY, DEFAULT_SETTLE_SECONDS, DEFAULT_WAIT_SECONDS, object_key
 from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import ValidationError
 
-from ekn import cachepush, clusterfence, enginepause, fastcache, livestate, schemagate, seeds, storecheck
+from ekn import cachepush, clusterfence, enginepause, fastcache, kubeclient, livestate, schemagate, seeds, storecheck
 from ekn.engine import DELIVERY_MANAGERS, ENVIRONMENT_LABEL, apply_and_prune, converge_direct, prune_generation
 from ekn.errors import EknError
 from ekn.eval import Instance, evaluate_kubeapply_config, timed_stage
@@ -32,6 +31,7 @@ from ekn.sops import ensure_age_identities, maybe_decrypt
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
 
+    import kr8s.asyncio
     from kappy.apply import ObjectKey
 
     from ekn.eval import ApplyGroup, KubeApplyConfigResult
@@ -619,7 +619,7 @@ async def kubeapply(
                 await cachepush.push_cache_config(cfg.cache, allow_failure=options.cache_allow_failure)
 
         async with contextlib.AsyncExitStack() as stack:
-            api = await kr8s.asyncio.api(kubeconfig=kubeconfig)
+            api = await kubeclient.api(kubeconfig=kubeconfig)
             # Above `ensure_age_identities`, which creates a Namespace and a
             # Secret, and above `hold_the_engine`, which scales workloads
             # down. Both write before a single manifest is applied, so a
