@@ -404,79 +404,118 @@ let
     };
   };
 
-  eval = mkInstance { inherit modules specialArgs class; };
-in
-{
-  # From `internal.exportable`, not `internal` itself: these are files a
-  # person builds and hands to something else, usually `kubectl apply -f`,
-  # and nothing but `ekn` resolves an `ekn.envSeed` reference. A seeded
-  # object is therefore absent from them -- applying it from here would
-  # write `$ekn:env:VARNAME` over a live credential.
-  #
-  # `internal.manifestJSONFile` keeps the full set, because `ekn validate`,
-  # `ekn _applyManifest` and the cache push all go through the CLI, which
-  # substitutes first. `ekn render` likewise reads `kubernetes.generated`, so
-  # a person looking at what is about to happen still sees the seeded object
-  # with its reference visible rather than silently missing.
-  #
-  # `manifestYAMLFileList` used to be listed here and was never defined by
-  # any module, so forcing it failed with `attribute missing`. Removed rather
-  # than invented: nothing could have depended on an output that never
-  # evaluated.
-  inherit (eval.config.internal.exportable)
-    manifestAttrs
-    manifestJSON
-    manifestJSONFile
-    manifestYAML
-    manifestYAMLFile
-    manifestYAMLList
-    manifestYAMLDir
-    ;
-
-  /*
-    **The shape a NixOS evaluation has, so a generic tool can read this one.**
-
-    `nixos/lib/eval-config.nix` returns `config`, `options`, `pkgs` and `lib`
-    beside each other, and a tool that reads a module system looks for them
-    by those names. `pynix search` does: it tries `options` for the option
-    tree, `pkgs` then `_module.args.pkgs` for the package set, and `lib` for
-    the library. Only `config` was here, so it answered
-
-        <target> holds neither an options tree nor a package set.
-        Tried options and pkgs, _module.args.pkgs; name one with
-        --options-attr or --pkgs-attr.
-
-    and a person had to pass `--options-attr passthru.eval.options
-    --lib-attr passthru.lib --pkgs-attr passthru.pkgs` to search their own
-    configuration.
-
-    `passthru` keeps its copies rather than losing them to this. Consumers
-    read them by those paths -- docs/examples/default.nix takes
-    `passthru.pkgs` and nixkube's default.nix takes `passthru.eval.options`
-    -- and a second name for one value costs nothing, where moving it breaks
-    both.
-  */
-  inherit (eval) config options;
-  inherit pkgs lib;
-
-  deploymentScript = eval.config.kluctl.script;
-  validationScript = eval.config.validation.script;
-
-  # The workflows that run the tests. nixidae renders each one to
-  # `.github/workflows/easykubenix-<name>.yml`.
-  ciTestWorkflows.tests = import ./ci/workflows/tests.nix;
-  passthru = {
-    inherit (lane) huggorm-bindings;
-    inherit
-      sources
-      pkgs
-      lib
-      adios
-      eval
+  # The instance this file returns, for one evaluation: the first, or one
+  # `extend` made from it.
+  wrap = eval: {
+    # From `internal.exportable`, not `internal` itself: these are files a
+    # person builds and hands to something else, usually `kubectl apply -f`,
+    # and nothing but `ekn` resolves an `ekn.envSeed` reference. A seeded
+    # object is therefore absent from them -- applying it from here would
+    # write `$ekn:env:VARNAME` over a live credential.
+    #
+    # `internal.manifestJSONFile` keeps the full set, because `ekn validate`,
+    # `ekn _applyManifest` and the cache push all go through the CLI, which
+    # substitutes first. `ekn render` likewise reads `kubernetes.generated`, so
+    # a person looking at what is about to happen still sees the seeded object
+    # with its reference visible rather than silently missing.
+    #
+    # `manifestYAMLFileList` used to be listed here and was never defined by
+    # any module, so forcing it failed with `attribute missing`. Removed rather
+    # than invented: nothing could have depended on an output that never
+    # evaluated.
+    inherit (eval.config.internal.exportable)
+      manifestAttrs
+      manifestJSON
+      manifestJSONFile
+      manifestYAML
+      manifestYAMLFile
+      manifestYAMLList
+      manifestYAMLDir
       ;
-    # This repository's own build of the CLI, from `ekn/`. nanopynix builds no
-    # `ekn` at all any more -- see `eknPythonSet` above.
-    ekn = eknCli;
-    inherit eknDevEnv nixvenv lanes;
+
+    /*
+      **The shape a NixOS evaluation has, so a generic tool can read this one.**
+
+      `nixos/lib/eval-config.nix` returns `config`, `options`, `pkgs` and `lib`
+      beside each other, and a tool that reads a module system looks for them
+      by those names. `pynix search` does: it tries `options` for the option
+      tree, `pkgs` then `_module.args.pkgs` for the package set, and `lib` for
+      the library. Only `config` was here, so it answered
+
+          <target> holds neither an options tree nor a package set.
+          Tried options and pkgs, _module.args.pkgs; name one with
+          --options-attr or --pkgs-attr.
+
+      and a person had to pass `--options-attr passthru.eval.options
+      --lib-attr passthru.lib --pkgs-attr passthru.pkgs` to search their own
+      configuration.
+
+      `passthru` keeps its copies rather than losing them to this. Consumers
+      read them by those paths -- docs/examples/default.nix takes
+      `passthru.pkgs` and nixkube's default.nix takes `passthru.eval.options`
+      -- and a second name for one value costs nothing, where moving it breaks
+      both.
+    */
+    inherit (eval) config options;
+    inherit pkgs lib;
+
+    deploymentScript = eval.config.kluctl.script;
+    validationScript = eval.config.validation.script;
+
+    # The workflows that run the tests. nixidae renders each one to
+    # `.github/workflows/easykubenix-<name>.yml`.
+    ciTestWorkflows.tests = import ./ci/workflows/tests.nix;
+    passthru = {
+      inherit (lane) huggorm-bindings;
+      inherit
+        sources
+        pkgs
+        lib
+        adios
+        eval
+        ;
+      # This repository's own build of the CLI, from `ekn/`. nanopynix builds no
+      # `ekn` at all any more -- see `eknPythonSet` above.
+      ekn = eknCli;
+      inherit eknDevEnv nixvenv lanes;
+    };
+
+    /**
+      This instance with more modules: a whole instance again, which
+      `ekn kubeapply --attr` and everything else that reads this file's
+      result take as they take the first.
+
+      `extendModules`, so the modules land on this evaluation and see the
+      same special arguments; an extended instance extends again. One
+      baseline and a set of small modules make the variants a test applies
+      in turn.
+
+      # Inputs
+
+      `modules`
+      : Modules added to this instance's.
+
+      `specialArgs`
+      : Special arguments added to this instance's.
+
+      # Examples
+      :::{.example}
+      ## `extend` usage example
+
+      ```nix
+      (baseline.extend { modules = [ ./bucket.nix ]; }).manifestJSONFile
+      ```
+
+      :::
+    */
+    extend =
+      {
+        modules ? [ ],
+        specialArgs ? { },
+      }:
+      wrap (eval.extendModules { inherit modules specialArgs; });
   };
-}
+in
+wrap (mkInstance {
+  inherit modules specialArgs class;
+})

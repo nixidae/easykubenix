@@ -16,6 +16,7 @@ let
 
   root = import ../eval.nix { inherit pkgs sources; };
   package-ref = import ./package-ref.nix { inherit pkgs root; };
+  extend = import ./extend.nix { inherit pkgs root; };
 
   # The gates over the doc examples. Plain derivations, so they build from a
   # bare `import` -- see ../checks.nix for the entry point CI uses, and
@@ -348,6 +349,7 @@ in
     inherit (pythonChecks) lint format types;
     inherit
       package-ref
+      extend
       ekn-sandbox
       ekn-completions
       yaml2json
@@ -367,6 +369,7 @@ in
       checks = [
         examples.checks.all
         package-ref
+        extend
         ekn-sandbox
         ekn-completions
         yaml2json
