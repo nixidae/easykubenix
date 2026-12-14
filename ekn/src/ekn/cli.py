@@ -22,7 +22,7 @@ from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import TypeAdapter, ValidationError
 
-from ekn import cachepush, clusterfence, fastcache, kubeapply, schemagate, seeds, storecheck, tracing, worktree
+from ekn import cachepush, clusterfence, fastcache, kubeapply, schemagate, seeds, stdio, storecheck, tracing, worktree
 from ekn._cli import Command, build_parser, complete, dispatch, opt, pos
 from ekn.clusterdiff import cluster_diff
 from ekn.engine import (
@@ -1905,6 +1905,7 @@ def main() -> None:
     parser = build_parser(Ekn)
     complete(parser)
     command = dispatch(parser, parser.parse_args())
+    stdio.wait_on_nonblocking()
     rich.traceback.install(show_locals=True)
     structlog.configure(
         processors=[
