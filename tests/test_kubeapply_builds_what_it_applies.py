@@ -104,7 +104,9 @@ let sources = import {project}/nix/sources.nix; pkgs = import sources.nixpkgs {{
 """
 
 # A subprocess: Nix reads `NIX_CONFIG` once, at the start. The build goes to a
-# chroot store, which a user builds in only without cgroups and build users.
+# chroot store, which a user builds in only without cgroups and build users,
+# and without the host's `secret-key-files`: a key only root reads (dynhetz's
+# /var/lib/nix-signing/secret.key) fails the build when Nix signs its output.
 _READ = """
 import asyncio, json, sys
 from ekn.eval import Instance, building_in, evaluate_kubeapply_config
@@ -125,7 +127,11 @@ async def test_a_content_addressed_path_arrives_as_its_built_path(tmp_path: path
     instance = tmp_path / "instance.nix"
     await Path(instance).write_text(_FLOATING.format(project=PROJECT_ROOT, token=token))
     store = tmp_path / "store"
-    env = {**os.environ, "NIX_CONFIG": "use-cgroups = false\nbuild-users-group =", "PYTHONPATH": str(SOURCE)}
+    env = {
+        **os.environ,
+        "NIX_CONFIG": "use-cgroups = false\nbuild-users-group =\nsecret-key-files =",
+        "PYTHONPATH": str(SOURCE),
+    }
 
     done = await anyio.run_process(
         [sys.executable, "-c", _READ, str(instance), f"local://?root={store}", "push" if push else "no-push"],
