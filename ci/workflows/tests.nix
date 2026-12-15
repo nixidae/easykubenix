@@ -48,6 +48,15 @@
           substituters = https://cache.nixos.org?priority=1 https://lillecarl.cachix.org?priority=2
         '';
       }
+      # A test builds in a chroot store as the runner's user, so Nix unshares
+      # a user namespace for the sandbox, and Ubuntu's AppArmor restricts an
+      # unprivileged one. Without this step that build failed with "builder
+      # failed with exit code 1" (#1793). The unshare proves the sysctls took.
+      {
+        name = "Allow an unprivileged user namespace";
+        timeout-minutes = 5;
+        run = "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; sudo sysctl -w kernel.unprivileged_userns_clone=1; unshare --user --map-root-user --mount --pid --fork --mount-proc true";
+      }
       # No flake command anywhere in this job. `checks.nix` and `shell.nix` are
       # plain imports, so every gate here also runs from a checkout with no
       # flake support -- which is the point. `all` covers every example, so a
