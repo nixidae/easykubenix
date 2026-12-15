@@ -591,6 +591,21 @@ let
   # A seeded Secret, shaped like a real ArgoCD repository credential: four
   # `stringData` keys, one of them a reference, plus the label ArgoCD needs
   # to discover it.
+  # nixidae/nixidae#1535: the manifest outputs follow `ekn.resourcePriority`,
+  # a user's entry included, and not a second copy of Helm's list.
+  easyPriority = (import ../. { }).lib.easykubenix {
+    inherit pkgs;
+    modules = [
+      {
+        ekn.resourcePriority.ConfigMap = 5;
+        kubernetes.objects.none.ValidatingWebhookConfiguration.gate = { };
+        kubernetes.objects.none.Namespace.apps = { };
+        kubernetes.objects.apps.Widget.one.apiVersion = "example.com/v1";
+        kubernetes.objects.apps.ConfigMap.settings.data.key = "value";
+      }
+    ];
+  };
+
   easySeeded = (import ../. { }).lib.easykubenix {
     inherit pkgs;
     modules = [
@@ -1072,6 +1087,7 @@ in
 
   seededPublicManifest = easySeeded.config.internal.exportable.manifestAttrs;
   seededInternalManifest = easySeeded.config.internal.manifestAttrs;
+  priorityManifestKinds = map (object: object.kind) easyPriority.config.internal.manifestAttrs.items;
   # Forcing these must throw -- thunks, so the test can assert on the error.
   seededGitOpsThrows = easySeededGitOpsThrows;
   envSeededWithoutReferenceThrows = easyEnvSeededWithoutReferenceThrows;

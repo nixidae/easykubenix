@@ -27,60 +27,11 @@
     type = lib.types.raw;
   };
   config.internal = rec {
-    # https://github.com/helm/helm/blob/4a91f3ad5cc0c1521f6d4dcb5681e2da4baaa157/pkg/release/v1/util/kind_sorter.go#L31
-    helmOrder = [
-      "PriorityClass"
-      "Namespace"
-      "NetworkPolicy"
-      "ResourceQuota"
-      "LimitRange"
-      "PodSecurityPolicy"
-      "PodDisruptionBudget"
-      "ServiceAccount"
-      "Secret"
-      "SecretList"
-      "ConfigMap"
-      "StorageClass"
-      "PersistentVolume"
-      "PersistentVolumeClaim"
-      "CustomResourceDefinition"
-      "ClusterRole"
-      "ClusterRoleList"
-      "ClusterRoleBinding"
-      "ClusterRoleBindingList"
-      "Role"
-      "RoleList"
-      "RoleBinding"
-      "RoleBindingList"
-      "Service"
-      "DaemonSet"
-      "Pod"
-      "ReplicationController"
-      "ReplicaSet"
-      "Deployment"
-      "HorizontalPodAutoscaler"
-      "StatefulSet"
-      "Job"
-      "CronJob"
-      "IngressClass"
-      "Ingress"
-      "APIService"
-      "MutatingWebhookConfiguration"
-      "ValidatingWebhookConfiguration"
-    ];
+    # `ekn.resourcePriority`, as ekn applies: an unlisted kind (every custom
+    # resource) at 1000, kappy's DEFAULT_BARRIER_PRIORITY.
+    priorityOf = kind: config.ekn.resourcePriority.${kind} or 1000;
 
-    # Map kind -> priority (index in helmOrder)
-    applyPriorities = lib.listToAttrs (
-      lib.imap0 (i: kind: {
-        name = kind;
-        value = i;
-      }) helmOrder
-    );
-
-    # Get priority for a kind, default to end if not in list
-    getApplyPriority = kind: applyPriorities.${kind} or (lib.length helmOrder);
-
-    ordered = objects: lib.sort (a: b: (getApplyPriority a.kind) < (getApplyPriority b.kind)) objects;
+    ordered = objects: lib.sort (a: b: priorityOf a.kind < priorityOf b.kind) objects;
 
     generatedOrdered = ordered config.kubernetes.generated;
 

@@ -58,16 +58,7 @@ let
     ) "mkIfExistsAtPath requires a non-empty attribute path of non-empty strings";
     lib.foldr (name: nested: { ${name} = mkIfExists nested; }) content normalizedPath;
 
-  checkDefsForError =
-    check: definitions:
-    if lib.all (definition: check definition.value) definitions then
-      null
-    else
-      {
-        message = "Definition values: ${
-          lib.options.showDefs (lib.filter (definition: !check definition.value) definitions)
-        }";
-      };
+  checkDefsForError = import ./checkDefsForError.nix { inherit lib; };
 
   # Classify a key's definitions only after the module system has processed its
   # own properties. This type never inspects a raw `mkIf` itself. It hands the

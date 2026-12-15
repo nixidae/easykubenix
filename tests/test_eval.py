@@ -353,6 +353,12 @@ class TestEknModule:
         secret = next(o for o in internal["items"] if o["kind"] == "Secret")
         assert secret["stringData"]["password"].startswith("$ekn:env:")
 
+    async def test_the_manifest_follows_the_resource_priority(self) -> None:
+        # nixidae/nixidae#1535. ConfigMap at the user's 5, the custom
+        # resource at the unlisted 1000, the webhook after it at 1030.
+        kinds = await evaluate_file(NIX_TEST_FILE, "priorityManifestKinds")
+        assert kinds == ["ConfigMap", "Namespace", "Widget", "ValidatingWebhookConfiguration"]
+
     async def test_routing_a_seeded_secret_to_gitops_is_refused(self) -> None:
         # Loud rather than silent: a GitOps target is an explicit per-object
         # opt-in, so a seeded object there is an author mistake. ArgoCD would
