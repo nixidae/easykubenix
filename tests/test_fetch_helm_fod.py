@@ -72,12 +72,10 @@ async def test_helm_fod_hash_mismatch_is_discovered_and_inserted(tmp_path: Path,
     """)
 
     async with nix.evaluator() as evaluator:
-        async with evaluator.capture() as logs:
+        async with evaluator.messages() as messages:
             with pytest.raises(NixError) as caught:
                 await (await evaluator.file(str(nix_file))).realise_string()
-        mismatch = extract_fod_hash_mismatch(str(caught.value)) or extract_unique_fod_hash_mismatch(
-            nix.captured_messages(logs)
-        )
+        mismatch = extract_fod_hash_mismatch(str(caught.value)) or extract_unique_fod_hash_mismatch(messages)
         assert mismatch is not None, str(caught.value)
         assert mismatch.specified == _WRONG_SHA256
 

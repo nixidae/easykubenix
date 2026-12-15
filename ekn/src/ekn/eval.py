@@ -662,20 +662,20 @@ async def evaluate_with_fod_update(
     updates = 0
     async with _evaluator() as eval_:
         while True:
-            async with eval_.capture() as logs:
+            async with eval_.messages() as messages:
                 try:
                     proxy = await _resolve_proxy(eval_, instance)
                     return await proxy.to_python()
                 except NixError as exc:
                     error = exc
-            # The exception's own message is sometimes just a wrapper
-            # ("Cannot build X, 1 dependency failed") when the mismatch
-            # happened on a dependency FOD rather than the top-level target
-            # -- the real two-line diagnostic instead arrives as a captured
-            # log event, same as pynix's `--update-fod` loop.
+            # The exception's own message is sometimes just a wrapper: "Cannot
+            # build X, 1 dependency failed" for a dependency FOD, or "build of
+            # resolved derivation X failed" when ca-derivations resolves it.
+            # The two-line diagnostic then arrives as a log message, as in
+            # pynix's `--update-fod` loop.
             mismatch = extract_fod_hash_mismatch(str(error))
             if mismatch is None:
-                mismatch = extract_unique_fod_hash_mismatch(nix.captured_messages(logs))
+                mismatch = extract_unique_fod_hash_mismatch(messages)
             if mismatch is None:
                 raise error
             if updates >= max_updates:

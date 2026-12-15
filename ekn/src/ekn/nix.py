@@ -16,7 +16,7 @@ import sys
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 from huggorm import (
     AsyncSession,
@@ -38,7 +38,7 @@ from ekn.storecheck import STORE_DIR
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
 
-    from huggorm import AsyncEvalState, AsyncStore, AsyncValue, CapturedLogs, LogRecord
+    from huggorm import AsyncEvalState, AsyncStore, AsyncValue, LogRecord
     from huggorm.jsonprimop import JsonValue
 
 #: Nix's levels, by number: `nix::Verbosity`.
@@ -229,9 +229,22 @@ class Evaluator:
         for path in await self.state.cached_files():
             await self.state.forget_file(path)
 
-    def capture(self) -> Any:
-        """Collect what Nix says while the block runs: `CapturedLogs`."""
-        return self.session.capture(self.state, level=_WARN)
+    @asynccontextmanager
+    async def messages(self) -> AsyncIterator[list[str]]:
+        """Each message Nix says while the block runs, as plain text.
+
+        Forwarded, not captured: a capture keeps 1024 records, so building
+        a closure from an empty store fills it, and a hash mismatch, which
+        comes last, is dropped (nixidae/nixidae#1793).
+        """
+        out: list[str] = []
+
+        def keep(record: LogRecord) -> None:
+            if record.action() == "msg":
+                out.append(_plain(record))
+
+        async with self.session.forward(self.state, keep, level=_WARN):
+            yield out
 
 
 def trust_keys(keys: Iterable[str]) -> None:
@@ -300,17 +313,11 @@ async def evaluator(
             yield Evaluator(session, store, state)
 
 
-def captured_messages(logs: CapturedLogs) -> list[str]:
-    """Each message of a capture, as plain text."""
-    return [_plain(record) for record in logs.records if record.action() == "msg"]
-
-
 __all__ = [
     "EXPERIMENTAL_FEATURES",
     "LEVELS",
     "Evaluator",
     "Value",
-    "captured_messages",
     "evaluator",
     "print_record",
     "print_warning",
