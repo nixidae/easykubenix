@@ -1617,11 +1617,10 @@ class TestClusterInfo:
 
 
 class TestValidationConfig:
-    async def test_validation_config_builds(self) -> None:
+    async def test_validation_config_builds(self, example_flake: str) -> None:
         from ekn.eval import evaluate_validation_config
 
-        flake = str(PROJECT_ROOT / "docs/examples/example-flake")
-        cfg = await evaluate_validation_config(flake, "myapp")
+        cfg = await evaluate_validation_config(example_flake, "myapp")
         c = cfg.config
         assert c.kubernetes.package.version
         assert c.kubernetes.package.out_path.startswith("/nix/store/")

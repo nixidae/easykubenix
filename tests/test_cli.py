@@ -390,19 +390,16 @@ class TestCommit:
             os.environ.pop("EKN_REPO", None)
 
 
-EXAMPLE_FLAKE = str((Path(__file__).resolve().parent.parent / "docs/examples/example-flake").resolve())
-
-
 class TestFlakeEval:
-    async def test_flake_eval(self) -> None:
-        result = await evaluate_flake_ekn(EXAMPLE_FLAKE, "myapp")
+    async def test_flake_eval(self, example_flake: str) -> None:
+        result = await evaluate_flake_ekn(example_flake, "myapp")
         namespaces = {obj["metadata"]["namespace"] for obj in result.config.kubernetes.generated}
         assert "default" in namespaces
 
-    async def test_flake_diff(self, git_repo: Path) -> None:
+    async def test_flake_diff(self, git_repo: Path, example_flake: str) -> None:
         os.environ["EKN_REPO"] = str(git_repo)
         try:
-            result = await evaluate_flake_ekn(EXAMPLE_FLAKE, "myapp")
+            result = await evaluate_flake_ekn(example_flake, "myapp")
             files = flatten_manifests(result.config.kubernetes.generated)
             commit_manifests(".", "flake-test", files, "seed")
             diff_out = diff_manifests(".", "flake-test", files)
@@ -410,10 +407,10 @@ class TestFlakeEval:
         finally:
             os.environ.pop("EKN_REPO", None)
 
-    async def test_flake_commit(self, git_repo: Path) -> None:
+    async def test_flake_commit(self, git_repo: Path, example_flake: str) -> None:
         os.environ["EKN_REPO"] = str(git_repo)
         try:
-            result = await evaluate_flake_ekn(EXAMPLE_FLAKE, "myapp")
+            result = await evaluate_flake_ekn(example_flake, "myapp")
             files = flatten_manifests(result.config.kubernetes.generated)
             commit_id = commit_manifests(".", "flake-test", files, "flake-test")
             assert isinstance(commit_id, str)
