@@ -203,6 +203,30 @@ class TestResolve:
         assert plan.objects == [plain]
         assert plan.actions == []
 
+    async def test_a_secret_with_a_reference_but_no_annotation_aborts(
+        self, absent: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # nixidae/nixidae#1153: an `ekn.envSeed` outside `ekn.envSeeded`.
+        # With the variable set, ekn applied the literal reference on sg1.
+        monkeypatch.setenv("SOLID_TOKEN", "s3cret")
+        unwrapped = secret(password="$ekn:env:SOLID_TOKEN")
+        with pytest.raises(seeds.UnwrappedReferenceError) as caught:
+            await seeds.resolve([SEEDED, unwrapped], api=NO_API)
+        message = str(caught.value)
+        assert "argocd/Secret/repo-creds" in message
+        assert "stringData.password" in message
+        assert "ekn.envSeeded" in message
+
+    async def test_a_lookalike_outside_a_secret_is_a_literal(self, absent: None) -> None:
+        lookalike: Manifest = {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": "docs"},
+            "data": {"example": "$ekn:env:NOT_A_SEED"},
+        }
+        plan = await seeds.resolve([lookalike], api=NO_API)
+        assert plan.objects == [lookalike]
+
 
 class TestDescribe:
     def test_it_names_the_variable_the_object_and_the_field(self, monkeypatch: pytest.MonkeyPatch) -> None:

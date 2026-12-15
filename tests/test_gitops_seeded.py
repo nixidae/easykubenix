@@ -26,7 +26,7 @@ import pytest
 import structlog.testing
 
 from ekn.eval import GitOpsManifestsResult
-from ekn.gitops import file_groups, without_seeded
+from ekn.gitops import GitOpsTargetError, file_groups, without_seeded
 
 if TYPE_CHECKING:
     from kappy.apply import Manifest
@@ -93,6 +93,14 @@ class TestWithoutSeeded:
 
     def test_nothing_seeded_withholds_nothing(self) -> None:
         assert without_seeded([_PLAIN], "bootstrap/") == ([_PLAIN], [])
+
+    def test_a_secret_with_a_reference_but_no_annotation_is_refused(self) -> None:
+        """nixidae/nixidae#1153: committed, it would carry the reference as its
+        literal value. Withholding it would delete it from the branch."""
+        unwrapped: Manifest = {**_SEEDED, "metadata": {"name": "cloudflare-api-token", "namespace": "cert-manager"}}
+
+        with pytest.raises(GitOpsTargetError, match="cert-manager/Secret/cloudflare-api-token"):
+            without_seeded([unwrapped, _PLAIN], "bootstrap/")
 
 
 class TestFileGroups:

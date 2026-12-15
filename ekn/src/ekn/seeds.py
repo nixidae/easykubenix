@@ -13,9 +13,13 @@ here and nowhere else.
 
 Two pieces of data come out of the module system, and they do different jobs.
 The `ekn.dev/env-<n>` annotations say *that* an object is seeded and *which*
-variables it wants -- a shallow key lookup, so nothing has to search a whole
-resource set. The `$ekn:env:VARNAME` reference in a field says *where* the
-value goes, and is found by walking one already-identified object.
+variables it wants -- a shallow key lookup. The `$ekn:env:VARNAME` reference
+in a field says *where* the value goes, and is found by walking one
+already-identified object.
+
+One walk covers every Secret: `unwrapped` finds a reference in a Secret that
+lacks the annotations, which nothing would resolve. On sg1's 1985 objects
+(129 MB) a full walk took 76 ms.
 """
 
 from __future__ import annotations
@@ -150,12 +154,49 @@ def _walk(value: JsonValue, path: tuple[str, ...]) -> Iterator[SeedReference]:
 
 
 def references(obj: Manifest) -> list[SeedReference]:
-    """Every reference in one object, with the path it sits at.
-
-    Only ever called for an object whose annotations already said it is
-    seeded, so this walk is bounded to the handful of objects that are.
-    """
+    """Every reference in one object, with the path it sits at."""
     return list(_walk(obj, ()))
+
+
+class UnwrappedReferenceError(Exception):
+    """Secrets hold an `ekn.envSeed` reference outside `ekn.envSeeded`.
+
+    ekn finds a seeded object by its annotations, so it would apply such a
+    Secret with the literal reference as the credential. nixidae/nixidae#1153.
+    """
+
+    def __init__(self, found: list[tuple[str, list[SeedReference]]]) -> None:
+        self.found = found
+        lines = ["These Secrets hold an `ekn.envSeed` reference but are not wrapped in `ekn.envSeeded`:", ""]
+        for identity, refs in found:
+            lines.append(f"  {identity}")
+            lines.extend(f"    {ref.field} = {REFERENCE_PREFIX}{ref.variable}" for ref in refs)
+        lines.append("")
+        lines.append("Nothing resolves such a reference: the Secret would carry it as its literal value.")
+        lines.append("Wrap the object in `ekn.envSeeded`.")
+        super().__init__("\n".join(lines))
+
+
+def unwrapped(objects: Iterable[Manifest]) -> list[tuple[str, list[SeedReference]]]:
+    """Each Secret with a reference and no `ekn.dev/env-<n>` annotation, and its references.
+
+    Secrets only: a seed is resolved against a live Secret's `data`, and a
+    lookalike string in any other kind is somebody's literal.
+    """
+    found: list[tuple[str, list[SeedReference]]] = []
+    for obj in objects:
+        if obj.get("kind") != "Secret" or is_seeded(obj):
+            continue
+        if refs := references(obj):
+            namespace, kind, name = object_key(obj)
+            found.append((f"{namespace}/{kind}/{name}", refs))
+    return found
+
+
+def refuse_unwrapped(objects: Iterable[Manifest]) -> None:
+    """Raise `UnwrappedReferenceError` if `unwrapped` finds any Secret."""
+    if found := unwrapped(objects):
+        raise UnwrappedReferenceError(found)
 
 
 def _set_at(obj: Manifest, path: tuple[str, ...], value: str) -> Manifest:
@@ -311,7 +352,13 @@ async def resolve(objects: Iterable[Manifest], *, api: Api) -> SeedPlan:
     there is nothing to write. `--prune` then has a live object that this
     apply did not produce, and deletes a credential nobody can recreate --
     see `_with_live_values` below.
+
+    Raises:
+        UnwrappedReferenceError: a Secret holds a reference without the
+            annotations `ekn.envSeeded` writes.
     """
+    objects = list(objects)
+    refuse_unwrapped(objects)
     planned: list[Manifest] = []
     actions: list[SeedAction] = []
     missing: list[tuple[SeedAction, list[str]]] = []
@@ -498,14 +545,17 @@ __all__ = [
     "SeedPlan",
     "SeedReference",
     "SeedRow",
+    "UnwrappedReferenceError",
     "annotated_variables",
     "describe",
     "inspect",
     "is_seeded",
     "is_supplied",
     "references",
+    "refuse_unwrapped",
     "report",
     "resolve",
     "substitute",
     "table",
+    "unwrapped",
 ]

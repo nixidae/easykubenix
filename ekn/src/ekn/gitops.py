@@ -203,7 +203,14 @@ def without_seeded(manifests: list[Manifest], path: str) -> tuple[list[Manifest]
     The field itself keeps the object, deliberately. `ekn kubeapply --target
     <name>` has to apply it -- delivering that credential is the whole
     reason seeds exist. Only what gets written to a branch is filtered.
+
+    A Secret with a reference and no annotation is refused, not withheld:
+    withholding it would delete it from the branch (`seeds.unwrapped`).
     """
+    try:
+        seeds.refuse_unwrapped(manifests)
+    except seeds.UnwrappedReferenceError as exc:
+        raise GitOpsTargetError(f"{path}: {exc}") from exc
     committable: list[Manifest] = []
     withheld: list[str] = []
     for manifest in manifests:
