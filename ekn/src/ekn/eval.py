@@ -1047,6 +1047,25 @@ async def _target_groups(units: nix.Value, targets: Sequence[str], *, realise: b
     return [{**_unit_group(entries, name), "prunable": name in targets} for name in order]
 
 
+def _nix_string(text: str) -> str:
+    """*text*, printable ASCII, as a Nix string literal.
+
+    JSON's `\\"` and `\\\\` mean the same in Nix; its `\\u`, `\\b` and `\\f` do not, which
+    printable ASCII never needs. `$` is escaped against `${`.
+    """
+    return json.dumps(text).replace("$", "\\$")
+
+
+def _without_units(units: Iterable[str]) -> str:
+    """A Nix function over an object list that drops the objects of *units*."""
+    excluded = _nix_string(json.dumps(sorted(units)))
+    label = _nix_string(UNIT_LABEL)
+    return (
+        f"objects: let excluded = builtins.fromJSON {excluded}; in "
+        f"builtins.filter (o: !(builtins.elem (o.metadata.labels.{label} or null) excluded)) objects"
+    )
+
+
 def _unit_label(obj: object) -> object:
     metadata = obj.get("metadata") if isinstance(obj, dict) else None
     labels = metadata.get("labels") if isinstance(metadata, dict) else None
@@ -1061,8 +1080,8 @@ async def _whole_instance_group(
 
     The filter reads the unit label, which easykubenix renders onto every
     object of a unit and `_raw_manifest_in_unit` adds to a raw file. It runs
-    after the read, so with *realise* the excluded units' paths are built
-    too; the cache push sends only what the remaining objects name.
+    in Nix before the read, so with *realise* nothing an excluded unit names
+    is built (nixidae/nixidae#1757), and again here for the raw files.
     """
     kubernetes = proxy.attr("kubernetes")
     if exclude:
@@ -1071,7 +1090,10 @@ async def _whole_instance_group(
         for name in exclude:
             if name not in declared:
                 raise _unknown_unit(name, declared)
-    generated = await _read(kubernetes.attr("generated"), realise=realise)
+    generated_value = kubernetes.attr("generated")
+    if exclude:
+        generated_value = await generated_value.apply(_without_units(exclude))
+    generated = await _read(generated_value, realise=realise)
     if not isinstance(generated, list):
         raise ValueError("kubernetes.generated did not evaluate to a list")  # noqa: TRY004 -- callers report a ValueError as a bad configuration
     with timed_stage("kubeapply: to_python the raw files"):

@@ -1475,6 +1475,35 @@ class TestExclude:
         assert sorted(obj["metadata"]["name"] for obj in unit_a.groups[-1].objects) == ["a1", "raw-a"]
         assert [group.unit for group in excluded.groups] == [None]
 
+    async def test_an_excluded_units_store_paths_are_not_built(self, tmp_path: Path) -> None:
+        probe = tmp_path / "exclude-build.nix"
+        probe.write_text(f"""
+            let
+              never = builtins.derivation {{
+                name = "ekn-exclude-never";
+                system = builtins.currentSystem;
+                builder = "/bin/sh";
+                args = [ "-c" "exit 1" ];
+              }};
+            in
+            (import {PROJECT_ROOT} {{ }}).lib.easykubenix {{
+              modules = [{{
+                ekn.environment = "easykubenix";
+                deployment.deployBranch = "deploy";
+                deployment.units.a = {{ }};
+                kubernetes.objects.app.ConfigMap.a1 = {{
+                  ekn.deploymentUnit = "a";
+                  data.path = "${{never}}";
+                }};
+                kubernetes.objects.app.ConfigMap.loose.data.key = "value";
+              }}];
+            }}
+        """)
+
+        cfg = await evaluate_kubeapply_config(Instance(probe), [], cache=True, exclude=["a"])
+
+        assert [obj["metadata"]["name"] for obj in cfg.objects] == ["loose"]
+
     async def test_a_prune_spares_the_excluded_and_the_hand_applied_units(self, tmp_path: Path) -> None:
         cfg = await evaluate_kubeapply_config(Instance(self._probe(tmp_path)), [], exclude=["a"])
 

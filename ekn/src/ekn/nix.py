@@ -187,6 +187,11 @@ class Value:
         """
         return await (await self.value()).realise_string()
 
+    async def apply(self, function: str) -> Value:
+        """`(function) value`, with *function* Nix source evaluated here."""
+        applied = await (await self.state.eval_expr(function))(await self.value())
+        return Value(self.state, applied)
+
     async def auto_call(self) -> Value:
         """Apply with no arguments, as Nix's `autoCallFunction` does."""
         return Value(self.state, await auto_call(self.state, await self.value()))
