@@ -32,11 +32,17 @@
       # source before, because nothing gave it a cache to read; a daemon
       # ignores substituters a user it does not trust asks for, which is
       # what `trusted-users` is for.
+      #
+      # The features are `ekn.nix.EXPERIMENTAL_FEATURES`. ekn enables them in
+      # its own process, but an evaluation writes each `.drv` through this
+      # daemon, which checks its own list: without `ca-derivations`,
+      # `test_a_content_addressed_path_arrives_as_its_built_path` failed with
+      # "experimental Nix feature 'ca-derivations' is disabled" (#1793).
       {
         uses = "cachix/install-nix-action@master";
         "with".extra_nix_config = ''
           access-tokens = github.com=''${{ github.token }}
-          experimental-features = nix-command flakes
+          experimental-features = nix-command flakes ca-derivations dynamic-derivations recursive-nix
           trusted-users = root runner
           trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= lillecarl.cachix.org-1:NN/LLMg7mbyvZCu32Qlo8LpSHqNw7Rr3VBCEYQvRpT0=
           substituters = https://cache.nixos.org?priority=1 https://lillecarl.cachix.org?priority=2
