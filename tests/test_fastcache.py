@@ -18,6 +18,8 @@ import json
 import stat
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import httpx
+import kr8s
 import pytest
 
 # The double an apply test needs: discovery, PATCH, a listing for the prune
@@ -27,7 +29,16 @@ from kappy.apply import ObjectKey
 from kappy.testing import FakeApi
 
 from ekn.engine import apply_and_prune, converge_direct
-from ekn.fastcache import FORMAT_VERSION, ApplyCache, Entry, cache_root, cluster_id, digest, open_cache
+from ekn.fastcache import (
+    FORMAT_VERSION,
+    ApplyCache,
+    Entry,
+    cache_root,
+    cluster_id,
+    digest,
+    open_cache,
+    read_cluster_id,
+)
 from ekn.livestate import HASH_ANNOTATION, LiveObject, canonical_json
 
 if TYPE_CHECKING:
@@ -328,6 +339,32 @@ class TestClusterIdentity:
 
         assert await cluster_id(FakeApi()) == "abc-123"  # type: ignore[arg-type]
 
+    async def test_a_429_is_asked_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """nixidae/nixidae#1023: the fence refused the whole apply on one 429
+        that the API server asked to retry after a second."""
+        answers: list[object] = [_too_many_requests(), {"metadata": {"uid": "abc-123"}}]
+
+        class _Namespace:
+            def __init__(self, data: dict[str, Any]) -> None:
+                self.raw = data
+
+            @classmethod
+            async def async_get(cls, _name: str, *, api: Any) -> _Namespace:
+                _ = api
+                answer = answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                assert isinstance(answer, dict)
+                return cls(answer)
+
+        async def no_wait(_seconds: float) -> None:
+            return None
+
+        monkeypatch.setattr("ekn.fastcache.Namespace", _Namespace)
+        monkeypatch.setattr("ekn.fastcache.anyio.sleep", no_wait)
+
+        assert await read_cluster_id(FakeApi()) == "abc-123"  # type: ignore[arg-type]
+
     async def test_an_unreadable_namespace_has_no_identity(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _install_namespace(monkeypatch, None)
 
@@ -496,6 +533,13 @@ def _entries_of(path: Path) -> dict[str, dict[str, Entry]]:
     from ekn.fastcache import _read
 
     return _read(path)
+
+
+def _too_many_requests() -> kr8s.ServerError:
+    request = httpx.Request("GET", "https://api/api/v1/namespaces/kube-system")
+    body = {"kind": "Status", "message": "too many requests", "details": {"retryAfterSeconds": 1}, "code": 429}
+    response = httpx.Response(429, json=body, request=request)
+    return kr8s.ServerError("too many requests", status=body, response=response)
 
 
 def _install_namespace(monkeypatch: pytest.MonkeyPatch, raw: dict[str, Any] | None) -> None:

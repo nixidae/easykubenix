@@ -55,8 +55,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import anyio
 import structlog
-from kappy.apply import raw_metadata
+from kappy.apply import list_when_ready, raw_metadata
 from kappy.converge import object_key
 from kr8s.asyncio.objects import Namespace
 
@@ -92,6 +93,9 @@ Every cluster has it, it is created once at bootstrap and never re-created,
 and reading it needs no permission an apply does not already have. This is
 also what `kubeadm` and several operators use as a cluster id.
 """
+
+IDENTITY_RETRY_SECONDS = 60.0
+"""How long the identity read waits out a 429 or 503 (`kappy.apply.list_when_ready`)."""
 
 
 def digest(spec: Manifest, *, field_manager: str) -> str:
@@ -381,7 +385,14 @@ async def read_cluster_id(api: Api) -> str:
     cluster could not be named sends the reader looking in the wrong place.
     """
     try:
-        namespace = await Namespace.async_get(IDENTITY_NAMESPACE, api=api)
+        # The fence refuses the apply on this read, so a 429 the API server
+        # asks to retry is retried (nixidae/nixidae#1023).
+        namespace = await list_when_ready(
+            lambda: Namespace.async_get(IDENTITY_NAMESPACE, api=api),
+            deadline=anyio.current_time() + IDENTITY_RETRY_SECONDS,
+            kind="Namespace",
+            sleep=anyio.sleep,
+        )
     except Exception as exc:
         raise ClusterIdUnreadableError(f"cannot read the {IDENTITY_NAMESPACE} Namespace: {exc}") from exc
     uid = raw_metadata(namespace).get("uid")
