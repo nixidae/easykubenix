@@ -799,50 +799,84 @@ async def evaluate_gitops_manifests(
     forcing everything else was pure waste.
     """
     async with _evaluator() as eval_:
-        proxy = await _resolve_proxy(eval_, instance)
-        root, proxy = await _root_and_cluster(proxy)
+        root, proxy = await _root_and_cluster(await _resolve_proxy(eval_, instance))
+        return await _gitops_manifests(root, proxy)
 
-        ekn_opts = proxy.attr("ekn")
-        assert_cached = (
-            await ekn_opts.attr("assertCached").to_python() if await ekn_opts.has_attr("assertCached") else []
-        )
 
-        gitops_proxy = proxy.attr("deployment")
-        # A root's tofu units are the root's, not the cluster's.
-        tofu_proxy = (root if root is not None else proxy).attr("deployment")
-        with timed_stage("gitops: to_python(kubernetes.deploymentUnits, deployment.deployBranch/sourceBranch)"):
-            gitops_targets = await proxy.attr("kubernetes").attr("deploymentUnits").to_python()
-            deploy_branch = await gitops_proxy.attr("deployBranch").to_python()
-            source_branch = await gitops_proxy.attr("sourceBranch").to_python()
-            tofu_units = await tofu_proxy.attr("tofuUnits").to_python()
-        if not isinstance(tofu_units, dict):
-            raise TypeError("deployment.tofuUnits did not evaluate to an object")
+async def _gitops_manifests(root: nix.Value | None, proxy: nix.Value) -> GitOpsManifestsResult:
+    """`evaluate_gitops_manifests`'s answer, from a configuration already
+    evaluated: `ekn deploy` asks it of the evaluation it also validates and
+    pushes (#1130)."""
+    ekn_opts = proxy.attr("ekn")
+    assert_cached = await ekn_opts.attr("assertCached").to_python() if await ekn_opts.has_attr("assertCached") else []
 
-        # `configFile` only, deliberately, and not the wrapped `tofu` beside
-        # it. A commit writes the rendered configuration and never runs
-        # anything, so realising the binary would build OpenTofu and every
-        # pinned provider for nothing. `evaluate_tofu_units` realises both,
-        # because that path does run them.
-        if tofu_units:
-            with timed_stage("gitops: realise(deployment.tofuUnits.*.configFile)"):
-                for name in tofu_units:
-                    await tofu_proxy.attr("tofuUnits").attr(name).attr("configFile").realise_string()
+    gitops_proxy = proxy.attr("deployment")
+    # A root's tofu units are the root's, not the cluster's.
+    tofu_proxy = (root if root is not None else proxy).attr("deployment")
+    with timed_stage("gitops: to_python(kubernetes.deploymentUnits, deployment.deployBranch/sourceBranch)"):
+        gitops_targets = await proxy.attr("kubernetes").attr("deploymentUnits").to_python()
+        deploy_branch = await gitops_proxy.attr("deployBranch").to_python()
+        source_branch = await gitops_proxy.attr("sourceBranch").to_python()
+        tofu_units = await tofu_proxy.attr("tofuUnits").to_python()
+    if not isinstance(tofu_units, dict):
+        raise TypeError("deployment.tofuUnits did not evaluate to an object")
 
-        return GitOpsManifestsResult.model_validate(
-            {
-                "config": {
-                    "kubernetes": {
-                        "deploymentUnits": gitops_targets,
-                    },
-                    "deployment": {
-                        "deployBranch": deploy_branch,
-                        "sourceBranch": source_branch,
-                        "tofuUnits": tofu_units,
-                    },
-                    "ekn": {"assertCached": assert_cached},
+    # `configFile` only, deliberately, and not the wrapped `tofu` beside
+    # it. A commit writes the rendered configuration and never runs
+    # anything, so realising the binary would build OpenTofu and every
+    # pinned provider for nothing. `evaluate_tofu_units` realises both,
+    # because that path does run them.
+    if tofu_units:
+        with timed_stage("gitops: realise(deployment.tofuUnits.*.configFile)"):
+            for name in tofu_units:
+                await tofu_proxy.attr("tofuUnits").attr(name).attr("configFile").realise_string()
+
+    return GitOpsManifestsResult.model_validate(
+        {
+            "config": {
+                "kubernetes": {
+                    "deploymentUnits": gitops_targets,
                 },
-            }
-        )
+                "deployment": {
+                    "deployBranch": deploy_branch,
+                    "sourceBranch": source_branch,
+                    "tofuUnits": tofu_units,
+                },
+                "ekn": {"assertCached": assert_cached},
+            },
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class DeployEvaluation:
+    """Everything `ekn deploy` reads, from one evaluation.
+
+    Three evaluations read the working tree three times: an edit between them
+    committed one manifest, validated another and pushed the paths of a
+    third (#1130). One evaluator copies each source path once, so its reads
+    agree."""
+
+    gitops: GitOpsManifestsResult
+    #: `None` with `--no-verify`.
+    validation: ValidationResult | None
+    #: Every `tf` unit, built, for the schema check; `None` with `--no-verify`.
+    tofu_units: list[TofuUnit] | None
+    #: `None` with `--no-cache-push`.
+    cache: CacheConfigResult | None
+
+
+async def evaluate_deploy_config(instance: Instance, *, validate: bool, cache: bool) -> DeployEvaluation:
+    """`ekn deploy`'s GitOps files, validation, `tf` units and cache push, from
+    one evaluation. See `DeployEvaluation`."""
+    async with _evaluator() as eval_:
+        root, proxy = await _root_and_cluster(await _resolve_proxy(eval_, instance))
+        gitops = await _gitops_manifests(root, proxy)
+        validation = await _validation_config(proxy) if validate else None
+        # A root declares the `tf` units, not its cluster unit (easykubenix/root.nix).
+        units = await _tofu_units((root or proxy).attr("deployment").attr("tofuUnits"), None) if validate else None
+        pushed = await _cache_config(proxy) if cache else None
+    return DeployEvaluation(gitops=gitops, validation=validation, tofu_units=units, cache=pushed)
 
 
 async def evaluate_tofu_units(

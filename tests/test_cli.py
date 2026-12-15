@@ -21,15 +21,17 @@ from ekn.cli import (
     Reclaim,
     Render,
     Secrets,
-    Validate,
     YamlToJson,
     _push_ekn_cache,
 )
 from ekn.errors import EknError
 from ekn.eval import (
     CacheConfigResult,
+    DeployEvaluation,
+    GitOpsManifestsResult,
     Instance,
     KubeApplyConfigResult,
+    ValidationResult,
     evaluate_cache_config,
     evaluate_file,
     evaluate_flake_ekn,
@@ -281,13 +283,22 @@ class TestYamlJsonConversion:
 def _stub_deploy(monkeypatch: pytest.MonkeyPatch, *, no_verify: bool) -> tuple[Deploy, list[str]]:
     """Build a Deploy with every step it orchestrates replaced by a recorder.
 
-    Deploy.run resolves the GitOps branches/files itself and then finalizes
+    Deploy.run evaluates once (`evaluate_deploy_config`, #1130), reads the
+    GitOps branches/files from that, and then finalizes
     the commit through `_finalize_commit` -- it does not delegate to
     `Commit.run` -- so both of those are stubbed too. `sourceBranch` is None
     here, which is what keeps `prepare_deploy_and_source_commits` (and thus
     any real git repository) out of the picture.
     """
     calls: list[str] = []
+
+    async def evaluate(_instance: object, *, validate: bool, cache: bool) -> DeployEvaluation:
+        return DeployEvaluation(
+            gitops=GitOpsManifestsResult.model_construct(),
+            validation=ValidationResult.model_construct() if validate else None,
+            tofu_units=[] if validate else None,
+            cache=CacheConfigResult(cache_to=[], cache_paths=[]) if cache else None,
+        )
 
     async def verify(_: object) -> None:
         calls.append("verify")
@@ -298,7 +309,7 @@ def _stub_deploy(monkeypatch: pytest.MonkeyPatch, *, no_verify: bool) -> tuple[D
     async def check_tofu_units(_: object) -> None:
         calls.append("tofu_schema")
 
-    async def resolve_gitops(*_args: object) -> tuple[str, None, list[tuple[str, str]], list[str]]:
+    def gitops_files(*_args: object) -> tuple[str, None, list[tuple[str, str]], list[str]]:
         return "deploy", None, [("default/ConfigMap/my-config.yaml", "kind: ConfigMap\n")], []
 
     async def assert_fetchable(*_args: object, **_kwargs: object) -> None:
@@ -310,10 +321,11 @@ def _stub_deploy(monkeypatch: pytest.MonkeyPatch, *, no_verify: bool) -> tuple[D
     async def jj_status(*_args: object) -> None:
         return None
 
-    monkeypatch.setattr(Validate, "run", verify)
-    monkeypatch.setattr(Deploy, "_check_tofu_units", check_tofu_units)
-    monkeypatch.setattr("ekn.cli._push_ekn_cache", push_cache)
-    monkeypatch.setattr("ekn.cli._resolve_gitops", resolve_gitops)
+    monkeypatch.setattr("ekn.cli.evaluate_deploy_config", evaluate)
+    monkeypatch.setattr("ekn.cli.validate", verify)
+    monkeypatch.setattr("ekn.schemagate.check_tofu_units", check_tofu_units)
+    monkeypatch.setattr("ekn.cachepush.push_cache_config", push_cache)
+    monkeypatch.setattr("ekn.cli._gitops_files", gitops_files)
     monkeypatch.setattr("ekn.cli._assert_committed_fetchable", assert_fetchable)
     monkeypatch.setattr("ekn.cli._finalize_commit", finalize_commit)
     monkeypatch.setattr("ekn.cli.try_jj_status", jj_status)
@@ -324,6 +336,7 @@ def _stub_deploy(monkeypatch: pytest.MonkeyPatch, *, no_verify: bool) -> tuple[D
     deploy.file = None
     deploy.attr = None
     deploy.cache_allow_failure = False
+    deploy.cache_push = True
     deploy.message = "test"
     deploy.push = False
     deploy.remote = "origin"

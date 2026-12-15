@@ -46,10 +46,13 @@ from ekn.engine import (
 from ekn.errors import EknError
 from ekn.eval import (
     CacheConfigResult,
+    DeployEvaluation,
     GitOpsManifestsResult,
     Instance,
     KubeApplyConfigResult,
+    ValidationResult,
     evaluate_cache_config,
+    evaluate_deploy_config,
     evaluate_file,
     evaluate_flake,
     evaluate_flake_ekn,
@@ -388,7 +391,13 @@ async def _resolve_gitops(
     substituters have to come from the render being deployed, and this is
     the function that already has it. See `_assert_committed_fetchable`.
     """
-    result = await _evaluate_gitops(file, flake, attr)
+    return _gitops_files(await _evaluate_gitops(file, flake, attr), skip_crds=skip_crds)
+
+
+def _gitops_files(
+    result: GitOpsManifestsResult, *, skip_crds: bool = False
+) -> tuple[str, str | None, list[tuple[str, str]], list[str]]:
+    """`_resolve_gitops`'s answer from an evaluation already made."""
     try:
         files = gitops_file_groups(result, skip_crds=skip_crds)
         # Each `tf` unit's `config.tf.json`, beside the manifests and on the
@@ -642,39 +651,44 @@ class Validate(AttrCommand):
                 _log.error("--flake must include a customer attr (e.g. '.#myapp')")
                 raise SystemExit(1)
             cfg = await evaluate_validation_config(uri, customer)
-        c = cfg.config
+        await validate(cfg)
 
-        manifest_path = c.internal.manifest_json_file.out_path
-        novalidate_keys = {(k["kind"], k["namespace"], k["name"]) for k in c.novalidate_keys}
 
-        async with EphemeralControlPlane(
-            k8s_bin=c.kubernetes.package.out_path + "/bin",
-            etcd_bin=c.validation.etcd_package.out_path + "/bin",
-            service_subnet=c.validation.service_subnet,
-            kubeadm_config=c.validation.kubeadm_config,
-        ) as plane:
-            _log.info("applying manifests")
-            objects = await prepare_validation_objects(manifest_path, novalidate_keys)
-            kr8s_api = await kubeclient.api(kubeconfig=str(plane.kubeconfig))
-            try:
-                await apply_and_prune(
-                    objects,
-                    api=kr8s_api,
-                    environment=c.ekn.environment,
-                    resource_priority=c.ekn.resource_priority,
-                )
-            except kr8s.ServerError as exc:
-                _report_server_error("apply", exc)
-            except Exception as exc:
-                _log.error("apply failed\n%s", exc)
-                raise SystemExit(1) from exc
+async def validate(cfg: ValidationResult) -> None:
+    """Apply an evaluated configuration to a temporary API server and check its schemas."""
+    c = cfg.config
 
-            spec_dir = c.validation.openapi_spec
-            await schemagate.check_schemas(
-                await load_manifest_objects(manifest_path), lambda catalog: schemagate.load_spec(catalog, spec_dir)
+    manifest_path = c.internal.manifest_json_file.out_path
+    novalidate_keys = {(k["kind"], k["namespace"], k["name"]) for k in c.novalidate_keys}
+
+    async with EphemeralControlPlane(
+        k8s_bin=c.kubernetes.package.out_path + "/bin",
+        etcd_bin=c.validation.etcd_package.out_path + "/bin",
+        service_subnet=c.validation.service_subnet,
+        kubeadm_config=c.validation.kubeadm_config,
+    ) as plane:
+        _log.info("applying manifests")
+        objects = await prepare_validation_objects(manifest_path, novalidate_keys)
+        kr8s_api = await kubeclient.api(kubeconfig=str(plane.kubeconfig))
+        try:
+            await apply_and_prune(
+                objects,
+                api=kr8s_api,
+                environment=c.ekn.environment,
+                resource_priority=c.ekn.resource_priority,
             )
+        except kr8s.ServerError as exc:
+            _report_server_error("apply", exc)
+        except Exception as exc:
+            _log.error("apply failed\n%s", exc)
+            raise SystemExit(1) from exc
 
-            _log.info("Your manifests are as valid as they can be against Kubernetes %s", c.kubernetes.package.version)
+        spec_dir = c.validation.openapi_spec
+        await schemagate.check_schemas(
+            await load_manifest_objects(manifest_path), lambda catalog: schemagate.load_spec(catalog, spec_dir)
+        )
+
+        _log.info("Your manifests are as valid as they can be against Kubernetes %s", c.kubernetes.package.version)
 
 
 class SchemaCheck(FencedCommand):
@@ -836,19 +850,21 @@ class Deploy(CachePushCommand, Commit):
         "happen, for visibility into what's taking long during Validate/cache-push/Commit.",
     )
 
-    async def _check_tofu_units(self) -> None:
-        """Check every tf unit's config.tf.json, as `ekn tofu` does before it runs."""
+    async def _evaluate(self) -> DeployEvaluation:
+        """Everything this deploy reads, from one evaluation (#1130)."""
         try:
-            units = await evaluate_tofu_units(self.instance)
+            return await evaluate_deploy_config(
+                _instance(self.file, self.flake, self.attr), validate=not self.no_verify, cache=self.cache_push
+            )
         except NixError as exc:
             _report_nix_error(exc)
         except ValidationError as exc:
-            _report_validation_error("tofu units", exc)
-        await schemagate.check_tofu_units(units)
+            _report_validation_error("deploy config", exc)
 
     async def run(self) -> None:
         with verbose_session(self.verbosity, print_build_logs=self.print_build_logs):
-            deploy_branch, source_branch, files, assert_cached = await _resolve_gitops(self.file, self.flake, self.attr)
+            evaluation = await self._evaluate()
+            deploy_branch, source_branch, files, assert_cached = _gitops_files(evaluation.gitops)
             message = self.message or _default_commit_message(self.attr)
 
             # Prepared *before* Validate/cache-push run (not just before the
@@ -866,12 +882,13 @@ class Deploy(CachePushCommand, Commit):
                         message,
                     )
 
-            if not self.no_verify:
+            if evaluation.validation is not None:
                 with timed_stage("deploy: validate (total)"):
-                    await Validate.run(cast("Validate", self))
+                    await validate(evaluation.validation)
+            if evaluation.tofu_units is not None:
                 with timed_stage("deploy: tofu schema check"):
-                    await self._check_tofu_units()
-            await self.push_cache()
+                    await schemagate.check_tofu_units(evaluation.tofu_units)
+            await self.push_cache(evaluation.cache)
             # After the push, so a path this run just published counts, and
             # before the branch moves, because an engine may sync the instant
             # it does.
