@@ -55,6 +55,9 @@ _log = structlog.get_logger()
 #: backend, live state.
 WORK_ROOT = ".ekn/tofu"
 
+#: In a working directory: the wrapped `tofu` its `.terraform/` was initialised with.
+INITIALISED_WITH = ".ekn-tofu"
+
 
 class TofuError(RuntimeError):
     """A `tofu` invocation exited non-zero."""
@@ -149,11 +152,20 @@ async def prepare(unit: TofuUnit, root: Path | None = None) -> Path:
     # --kubeconfig-from-tofu` calls `prepare` only to read one output, and
     # re-initialising there means a provider download and a backend round trip
     # for a question already answered. Unchanged means both: the configuration
-    # byte-identical to the store's, and a `.terraform/` already there.
+    # byte-identical to the store's, a `.terraform/` already there, and the
+    # same wrapped `tofu`: a rebuilt provider changes that path and not the
+    # configuration, and `.terraform/` holds shims into the old one's plugin
+    # directory (nixidae/nixidae#1282).
     #
     # The directory only means this because a failed `init` no longer leaves
     # one -- see the `_run` call below. Issue #22.
-    unchanged = await target.exists() and await target.read_bytes() == await source.read_bytes()
+    initialised_with = workdir / INITIALISED_WITH
+    unchanged = (
+        await target.exists()
+        and await target.read_bytes() == await source.read_bytes()
+        and await initialised_with.exists()
+        and await initialised_with.read_text() == unit.tofu
+    )
     if unchanged and await (workdir / ".terraform").exists():
         _log.info(f"{unit.name}: state at {await state_location(workdir)}")
         return workdir
@@ -191,6 +203,7 @@ async def prepare(unit: TofuUnit, root: Path | None = None) -> Path:
             functools.partial(shutil.rmtree, workdir / ".terraform", ignore_errors=True), abandon_on_cancel=True
         )
         raise
+    await initialised_with.write_text(unit.tofu)
     location = await state_location(workdir)
     _log.info(f"{unit.name}: state at {location}")
 

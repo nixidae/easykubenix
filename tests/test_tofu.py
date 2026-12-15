@@ -387,6 +387,21 @@ async def test_prepare_re_inits_when_the_config_changed(
     assert (tmp_path / "calls").read_text().count("init") == 2
 
 
+async def test_prepare_re_inits_when_the_tofu_changed(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """nixidae/nixidae#1282: a rebuilt provider changes the wrapped `tofu`, not
+    the configuration, and `.terraform/` kept the old provider's shim."""
+    monkeypatch.setenv("TOFU_LOG", str(tmp_path / "calls"))
+    old = _unit(tmp_path, "infra", _fake_tofu(tmp_path, "tofu-old", _RECORDER), {})
+    new = old.model_copy(update={"tofu": _fake_tofu(tmp_path, "tofu-new", _RECORDER)})
+    root = Path(tmp_path / "work")
+
+    workdir = await prepare(old, root)
+    await (workdir / ".terraform").mkdir()
+    await prepare(new, root)
+
+    assert (tmp_path / "calls").read_text().count("init") == 2
+
+
 class TestKubeConfigPath:
     """The state backend reads `KUBECONFIG`, the `kubernetes` provider reads
     `KUBE_CONFIG_PATH`, and setting only the first failed with a message
