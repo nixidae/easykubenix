@@ -44,9 +44,11 @@ def spans(_exporter: InMemorySpanExporter) -> InMemorySpanExporter:
 
 
 def _python(code: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    # sys.path, not PYTHONPATH: the variable would reach every process the
+    # child starts (nix/pythonpath.nix).
     return subprocess.run(
-        [sys.executable, "-c", code],
-        env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": SOURCE, **env},
+        [sys.executable, "-c", f"import sys; sys.path.insert(0, {SOURCE!r})\n{code}"],
+        env={"PATH": os.environ.get("PATH", ""), **env},
         capture_output=True,
         text=True,
         check=True,
