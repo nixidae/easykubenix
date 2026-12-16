@@ -4,7 +4,7 @@ import contextlib
 import json
 import sys
 from pathlib import Path as _Path
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Literal, NoReturn
 
 import anyio
 import anyio.to_thread
@@ -15,7 +15,6 @@ from anyio import Path
 from huggorm.errors import NixError
 from huggorm.jsonprimop import JsonValue
 from kappy.converge import DEFAULT_CONCURRENCY, DEFAULT_SETTLE_SECONDS, DEFAULT_WAIT_SECONDS
-from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import TypeAdapter, ValidationError
 
@@ -23,9 +22,7 @@ from ekn import (
     cachepush,
     check,
     cluster,
-    fastcache,
     kubeapply,
-    kubeclient,
     release,
     schemagate,
     seeds,
@@ -37,9 +34,6 @@ from ekn import (
 from ekn._cli import Command, build_parser, complete, dispatch, opt, pos
 from ekn.engine import (
     FIELD_MANAGER,
-    apply_and_prune,
-    converge_direct,
-    prune_generation,
 )
 from ekn.errors import EknError
 from ekn.eval import (
@@ -62,7 +56,7 @@ from ekn.packageplaceholders import evaluation_mode as package_placeholder_evalu
 from ekn.program import program
 from ekn.render import RenderOptions, render, yaml_stream
 from ekn.tofuschema import build_schema as build_tofu_schema
-from ekn.validation import load_manifest_objects, prepare_validation_objects, validate_instance
+from ekn.validation import load_manifest_objects, validate_instance
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
@@ -1148,90 +1142,28 @@ class ApplyManifest(Command):
     )
 
     async def run(self) -> None:
-        resource_priority: dict[str, int] = {}
-        if self.resource_priority_file is not None:
-            loaded = json.loads(await Path(str(self.resource_priority_file)).read_text())
-            if not isinstance(loaded, dict):
-                _log.error("resource priority file must hold a JSON object")
-                raise SystemExit(1)
-            resource_priority = cast("dict[str, int]", loaded)
-
-        novalidate_keys: set[tuple[str, str, str]] = set()
-        if self.novalidate_keys_file is not None:
-            loaded_keys = json.loads(await Path(str(self.novalidate_keys_file)).read_text())
-            if not isinstance(loaded_keys, list):
-                _log.error("novalidate keys file must hold a JSON list")
-                raise SystemExit(1)
-            novalidate_keys = {
-                (k["kind"], k["namespace"], k["name"]) for k in cast("list[dict[str, str]]", loaded_keys)
-            }
-
-        objects = await prepare_validation_objects(str(self.manifest_file), novalidate_keys)
-        api = await kubeclient.api()
-        cache = (
-            await kubeapply.open_apply_cache(
-                api,
-                environment=self.environment,
-                kinds={(str(spec.get("kind")), str(spec.get("apiVersion", "v1"))) for spec in objects},
-                assume_unchanged=True,
-                # From the file, not from `objects`: these are the objects
-                # this cache must never hold a digest of, and the `sops:`
-                # block that says so is gone by the time `objects` exists.
-                never_record=kubeapply.uncacheable_objects(await load_manifest_objects(str(self.manifest_file))),
-            )
-            if self.assume_unchanged
-            else None
-        )
-        try:
-            if self.converge:
-                await self._converge(objects, api=api, resource_priority=resource_priority, cache=cache)
-            else:
-                await apply_and_prune(
-                    objects,
-                    api=api,
-                    environment=self.environment,
-                    unit=self.unit,
-                    hand_applied=self.hand_applied,
-                    resource_priority=resource_priority,
-                    cache=cache,
-                    ready_seconds=self.ready_seconds,
-                )
-        except kr8s.ServerError as exc:
-            _report_server_error("apply", exc)
-        finally:
-            if cache is not None:
-                cache.save()
-                kubeapply.report_cache(cache, assume_unchanged=self.assume_unchanged)
-
-    async def _converge(
-        self,
-        objects: list[dict[str, Any]],
-        *,
-        api: kr8s.asyncio.Api,
-        resource_priority: dict[str, int],
-        cache: fastcache.ApplyCache | None,
-    ) -> None:
-        report, desired = await converge_direct(
-            objects,
-            api=api,
-            environment=self.environment,
-            resource_priority=resource_priority,
-            ready_seconds=DEFAULT_READY_SECONDS if self.ready_seconds is None else self.ready_seconds,
-            cache=cache,
-        )
-        report_failures(report)
-        if not report.ok:
-            raise SystemExit(
-                f"{len(report.failures)} object(s) did not converge."
-                " Nothing was pruned: a failed apply and a removed object look the same to a prune."
-            )
-        await prune_generation(
-            api,
-            desired=desired,
+        options = kubeapply.ManifestOptions(
             environment=self.environment,
             unit=self.unit,
-            hand_applied=self.hand_applied,
+            hand_applied=tuple(self.hand_applied or ()),
+            resource_priority=(
+                await kubeapply.read_resource_priority(self.resource_priority_file)
+                if self.resource_priority_file is not None
+                else {}
+            ),
+            novalidate_keys=(
+                await kubeapply.read_novalidate_keys(self.novalidate_keys_file)
+                if self.novalidate_keys_file is not None
+                else frozenset()
+            ),
+            assume_unchanged=self.assume_unchanged,
+            ready_seconds=self.ready_seconds,
+            converge=self.converge,
         )
+        try:
+            await kubeapply.apply_manifest_file(str(self.manifest_file), options)
+        except kr8s.ServerError as exc:
+            _report_server_error("apply", exc)
 
 
 _json_value_adapter: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)

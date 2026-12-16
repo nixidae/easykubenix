@@ -10,9 +10,9 @@ import contextlib
 import json
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path as _Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 import structlog
@@ -27,9 +27,11 @@ from ekn.errors import EknError
 from ekn.eval import Instance, evaluate_kubeapply_config, timed_stage
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
 from ekn.sops import ensure_age_identities, maybe_decrypt
+from ekn.validation import load_manifest_objects, prepare_validation_objects
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
+    from os import PathLike
 
     import kr8s.asyncio
     from kappy.apply import ObjectKey
@@ -645,3 +647,109 @@ async def kubeapply(
                 assume_unchanged=options.assume_unchanged,
                 ready_seconds=options.ready_seconds,
             )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ManifestOptions:
+    """What `ekn _applyManifest` takes as flags. `ekn _applyManifest --help` says what each one does."""
+
+    environment: str
+    unit: str | None = None
+    hand_applied: tuple[str, ...] = ()
+    resource_priority: Mapping[str, int] = field(default_factory=dict)
+    novalidate_keys: frozenset[tuple[str, str, str]] = frozenset()
+    assume_unchanged: bool = False
+    ready_seconds: float | None = None
+    """None ignores `ekn.probe`, except with `converge`, where it is the default."""
+    converge: bool = False
+
+
+async def read_resource_priority(path: str | PathLike[str]) -> dict[str, int]:
+    """An `ekn.resourcePriority` JSON file: `{kind: priority}`."""
+    loaded = json.loads(await anyio.Path(path).read_text())
+    if not isinstance(loaded, dict):
+        raise KubeApplyError("resource priority file must hold a JSON object")
+    return cast("dict[str, int]", loaded)
+
+
+async def read_novalidate_keys(path: str | PathLike[str]) -> frozenset[tuple[str, str, str]]:
+    """A `kubernetes.novalidateKeys` JSON file: a list of `{kind, namespace, name}`."""
+    loaded = json.loads(await anyio.Path(path).read_text())
+    if not isinstance(loaded, list):
+        raise KubeApplyError("novalidate keys file must hold a JSON list")
+    return frozenset((k["kind"], k["namespace"], k["name"]) for k in cast("list[dict[str, str]]", loaded))
+
+
+async def apply_manifest_file(manifest_file: str, options: ManifestOptions) -> None:
+    """Apply an evaluated manifest JSON file to the ambient kubeconfig's cluster, and prune.
+
+    No Nix: the caller already holds the file. `easykubenix`'s
+    `validation.script` uses it to put the manifests on a throwaway API server.
+
+    Raises `KubeApplyError` when `converge` leaves objects behind, and
+    `kr8s.ServerError` for an apply the API server refused.
+    """
+    objects = await prepare_validation_objects(manifest_file, set(options.novalidate_keys))
+    api = await kubeclient.api()
+    cache = (
+        await open_apply_cache(
+            api,
+            environment=options.environment,
+            kinds={(str(spec.get("kind")), str(spec.get("apiVersion", "v1"))) for spec in objects},
+            assume_unchanged=True,
+            # From the file, not from `objects`: these are the objects
+            # this cache must never hold a digest of, and the `sops:`
+            # block that says so is gone by the time `objects` exists.
+            never_record=uncacheable_objects(await load_manifest_objects(manifest_file)),
+        )
+        if options.assume_unchanged
+        else None
+    )
+    try:
+        if options.converge:
+            await _converge_manifest(objects, api=api, options=options, cache=cache)
+        else:
+            await apply_and_prune(
+                objects,
+                api=api,
+                environment=options.environment,
+                unit=options.unit,
+                hand_applied=list(options.hand_applied),
+                resource_priority=dict(options.resource_priority),
+                cache=cache,
+                ready_seconds=options.ready_seconds,
+            )
+    finally:
+        if cache is not None:
+            cache.save()
+            report_cache(cache, assume_unchanged=options.assume_unchanged)
+
+
+async def _converge_manifest(
+    objects: list[dict[str, Any]],
+    *,
+    api: kr8s.asyncio.Api,
+    options: ManifestOptions,
+    cache: fastcache.ApplyCache | None,
+) -> None:
+    report, desired = await converge_direct(
+        objects,
+        api=api,
+        environment=options.environment,
+        resource_priority=dict(options.resource_priority),
+        ready_seconds=DEFAULT_READY_SECONDS if options.ready_seconds is None else options.ready_seconds,
+        cache=cache,
+    )
+    report_failures(report)
+    if not report.ok:
+        raise KubeApplyError(
+            f"{len(report.failures)} object(s) did not converge."
+            " Nothing was pruned: a failed apply and a removed object look the same to a prune."
+        )
+    await prune_generation(
+        api,
+        desired=desired,
+        environment=options.environment,
+        unit=options.unit,
+        hand_applied=list(options.hand_applied),
+    )
