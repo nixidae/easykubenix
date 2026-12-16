@@ -8,9 +8,11 @@ import structlog
 from huggorm.errors import NixError
 
 from ekn.errors import EknError
-from ekn.eval import UnrealisedPathsError, push_closure_to_store, ssh_failure_hint
+from ekn.eval import UnrealisedPathsError, push_closure_to_store, realise_attr, ssh_failure_hint
 
 if TYPE_CHECKING:
+    from os import PathLike
+
     from ekn.eval import CacheConfigResult
 
 _log = structlog.get_logger()
@@ -40,6 +42,21 @@ async def push_cache_config(cfg: CacheConfigResult, *, allow_failure: bool) -> N
             allow_failure=allow_failure,
             accept_new_host_keys=cfg.cache_accept_new_host_keys,
         )
+
+
+async def push_attr(  # noqa: PLR0913 -- each argument is a separate input of the push
+    attr: str,
+    to: str,
+    *,
+    file: str | PathLike[str] | None = None,
+    flake: str | None = None,
+    substitute_on_destination: bool = True,
+    check_sigs: bool = False,
+) -> str:
+    """Build *attr* of *file* or *flake*, copy its closure to the store *to*, and return its path."""
+    path = await realise_attr(file, flake, attr)
+    await push_closure_to_store([path], to, substitute_on_destination=substitute_on_destination, check_sigs=check_sigs)
+    return path
 
 
 def _with_ssh_hint(message: str, hint: str | None) -> str:

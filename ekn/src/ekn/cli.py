@@ -20,6 +20,7 @@ from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import TypeAdapter, ValidationError
 
 from ekn import (
+    cachepush,
     check,
     cluster,
     fastcache,
@@ -47,9 +48,7 @@ from ekn.eval import (
     evaluate_gitops_manifests,
     evaluate_tofu_units,
     evaluate_with_fod_update,
-    push_closure_to_store,
     python_profile,
-    realise_attr,
     verbose_session,
 )
 from ekn.git import (
@@ -330,22 +329,6 @@ class Commit(AttrCommand):
         async with _reporting_gitops():
             await release.commit(self.instance, message=self.message, push=self.push, remote=self.remote)
         await try_jj_status(".")
-
-
-async def _push_cache(  # noqa: PLR0913 -- tracked complexity/arg-count debt, see TODO.md
-    attr: str, file: _Path | None, flake: str | None, to: str, *, substitute_on_destination: bool, check_sigs: bool
-) -> None:
-    try:
-        path = await realise_attr(file, flake, attr)
-        await push_closure_to_store(
-            [path],
-            to,
-            substitute_on_destination=substitute_on_destination,
-            check_sigs=check_sigs,
-        )
-    except NixError as exc:
-        _report_nix_error(exc)
-    _log.info(f"pushed {path} to {to}")
 
 
 class Validate(AttrCommand):
@@ -1061,14 +1044,18 @@ class PushCache(NixCommand):
     )
 
     async def run(self) -> None:
-        await _push_cache(
-            self.attr,
-            self.file,
-            self.flake,
-            self.to,
-            substitute_on_destination=self.substitute_on_destination,
-            check_sigs=self.check_sigs,
-        )
+        try:
+            path = await cachepush.push_attr(
+                self.attr,
+                self.to,
+                file=self.file,
+                flake=self.flake,
+                substitute_on_destination=self.substitute_on_destination,
+                check_sigs=self.check_sigs,
+            )
+        except NixError as exc:
+            _report_nix_error(exc)
+        _log.info(f"pushed {path} to {self.to}")
 
 
 class AssertCached(Command):
