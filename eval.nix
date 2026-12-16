@@ -34,7 +34,7 @@ let
   lane = nanopynix.lanes.${nixLane};
   inherit ((import sources.adios)) adios;
   template = definition: adios definition { };
-  inherit ((import sources.nixvenv { inherit pkgs sources; }).lib) nixvenv ps;
+  inherit ((import sources.nixvenv { inherit pkgs sources; }).lib) nixvenv ps mkApp;
 
   # The `ekn` CLI, built from this repository's own `ekn/` source, which is
   # the only copy of it. `ekn` reads a fixed Nix-to-JSON schema that the
@@ -84,9 +84,9 @@ let
     # run this program inside a Nix build sandbox, which sets `SSL_CERT_FILE` to
     # a path that deliberately does not exist -- and `ekn` imports pygit2, which
     # initialises OpenSSL at import and refuses to start with no trust store.
-    # See nanopynix' nix/mk-app.nix, and the `ekn-sandbox` gate in nix/default.nix
+    # See nixvenv's mk-app.nix, and the `ekn-sandbox` gate in nix/default.nix
     # that this repository keeps over it.
-    ekn = nanopynix.lib.mkApp {
+    ekn = mkApp {
       name = "ekn";
       inherit pythonSet;
       # `true`, and not an environment variable. `mkApp` renders the three
