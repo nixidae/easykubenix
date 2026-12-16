@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import logging
 import sys
 from pathlib import Path as _Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, cast
@@ -30,7 +29,6 @@ from ekn import (
     kubeclient,
     schemagate,
     seeds,
-    stdio,
     storecheck,
     tracing,
     worktree,
@@ -88,6 +86,7 @@ from ekn.gitops import (
 )
 from ekn.nixyaml import from_go_like_yaml_stream, from_yaml11_stream, from_yaml_stream, to_yaml
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation, warn_unwrapped_packages
+from ekn.program import program
 from ekn.reclaim import reclaim
 from ekn.schemacheck import Catalog, GroupVersionKind
 from ekn.schemasource import load_yannh
@@ -1934,26 +1933,11 @@ def main() -> None:
     parser = build_parser(Ekn)
     complete(parser)
     command = dispatch(parser, parser.parse_args())
-    stdio.wait_on_nonblocking()
     rich.traceback.install(show_locals=True)
-    structlog.configure(
-        processors=[
-            structlog.dev.ConsoleRenderer(),
-        ],
-        # stderr, not structlog's default stdout. `ekn tofu output` writes one
-        # value to stdout for a caller to redirect, and `prepare` logs two
-        # lines on the way there -- left on stdout those land in the file.
-        # Progress belongs on stderr for every command here anyway; this is
-        # the one that could not work without it.
-        logger_factory=structlog.PrintLoggerFactory(sys.stderr),
-        wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
-        cache_logger_on_first_use=True,
-    )
-    storecheck.size_store_pool()
     # `backend="asyncio"`, named rather than left to the default: `kr8s` and
     # `pygit2` both bring an asyncio-only dependency, so trio is not a choice
     # this program has, and saying so here stops a default change moving it.
-    with tracing.exporting("ekn"):
+    with program("ekn"):
         anyio.run(_run_profiled, command, backend="asyncio")
 
 
