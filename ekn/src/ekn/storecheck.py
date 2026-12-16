@@ -85,6 +85,7 @@ from ekn.errors import EknError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
+    from os import PathLike
     from typing import Any
 
     from huggorm import PathInfo
@@ -506,6 +507,22 @@ async def assert_fetchable(  # noqa: PLR0913 -- each argument is a separate inpu
     _log.info("store paths are fetchable", paths=len(verdict.reachable))
 
 
+async def assert_files_fetchable(
+    files: Iterable[str | PathLike[str]], *, substituters: Sequence[str], trusted_keys: Sequence[str] = ()
+) -> None:
+    """`assert_fetchable` over every store path the text of *files* names: `ekn assert-cached`.
+
+    Any format: JSON and YAML manifests are read as text. Signs nothing.
+    """
+    paths: set[str] = set()
+    for file in files:
+        paths |= store_paths_in_text(await anyio.Path(file).read_text())
+    # No "a substituter is required" check here: `assert_fetchable` refuses
+    # paths with nothing to ask, and passes files naming no store path.
+    _log.info("checking store paths", roots=len(paths), substituters=len(substituters))
+    await assert_fetchable(paths, substituters=substituters, trusted_keys=trusted_keys)
+
+
 def size_store_pool() -> None:
     """Give huggorm's shared pool a thread for each of the walk's `DEFAULT_JOBS` queries.
 
@@ -526,6 +543,7 @@ __all__ = [
     "Verdict",
     "accepted",
     "assert_fetchable",
+    "assert_files_fetchable",
     "huggorm_probe",
     "probe_store",
     "public_keys",

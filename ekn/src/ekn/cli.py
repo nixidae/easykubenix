@@ -1092,18 +1092,9 @@ class AssertCached(Command):
     )
 
     async def run(self) -> None:
-        paths: set[str] = set()
-        for manifest in self.manifests:
-            paths |= storecheck.store_paths_in_text(await Path(str(manifest)).read_text())
-        # No explicit "--substituter is required" check. `assert_fetchable`
-        # already refuses paths with nothing to ask, and passes a manifest
-        # naming no store path at all -- which needs no cache configured and
-        # would fail a check made before the paths were read.
-        _log.info("checking store paths", roots=len(paths), substituters=len(self.substituter))
-        try:
-            await storecheck.assert_fetchable(paths, substituters=self.substituter, trusted_keys=self.trusted_key)
-        except (storecheck.StorePathsUnavailableError, storecheck.NoSubstitutersError) as exc:
-            raise SystemExit(str(exc)) from exc
+        await storecheck.assert_files_fetchable(
+            self.manifests, substituters=self.substituter, trusted_keys=self.trusted_key
+        )
 
 
 class SplitManifest(Command):

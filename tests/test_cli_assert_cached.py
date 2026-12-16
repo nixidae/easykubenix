@@ -13,6 +13,7 @@ from typing import NoReturn
 
 import pytest
 
+from ekn import storecheck
 from ekn.cli import AssertCached
 
 CACHED = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-cacheEnv"
@@ -34,7 +35,7 @@ class TestAssertCachedCommand:
         without one is a caller's mistake rather than "checking is off"."""
         command = AssertCached(manifests=[_manifest(tmp_path, CACHED)], substituter=[])
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(storecheck.NoSubstitutersError):
             await command.run()
 
     async def test_a_manifest_naming_no_store_path_needs_no_substituter(self, tmp_path: Path) -> None:
@@ -46,8 +47,6 @@ class TestAssertCachedCommand:
     async def test_it_reads_yaml_as_readily_as_json(self, tmp_path: Path) -> None:
         """The text is scanned for store paths, so the manifest's format does
         not matter. `nix-csi-deployment.yaml` is the other CI call site."""
-        from ekn import storecheck
-
         written = tmp_path / "deployment.yaml"
         written.write_text(f"apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - image: {CACHED}\n")
 
@@ -56,7 +55,6 @@ class TestAssertCachedCommand:
     async def test_an_unfetchable_path_exits_nonzero(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """The whole point: a path no substituter serves stops the pipeline
         rather than reaching a node that cannot build it."""
-        from ekn import storecheck
 
         async def refuse(roots: set[str], **_: object) -> NoReturn:
             raise storecheck.StorePathsUnavailableError(f"{len(roots)} path(s) on no substituter")
@@ -64,15 +62,13 @@ class TestAssertCachedCommand:
         monkeypatch.setattr(storecheck, "assert_fetchable", refuse)
         command = AssertCached(manifests=[_manifest(tmp_path, ABSENT)], substituter=["https://cache.example"])
 
-        with pytest.raises(SystemExit, match="on no substituter"):
+        with pytest.raises(storecheck.StorePathsUnavailableError, match="on no substituter"):
             await command.run()
 
     async def test_trusted_keys_reach_the_check_and_nothing_is_signed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The standalone check only reads: it passes the keys and no `resign`."""
-        from ekn import storecheck
-
         seen: dict[str, object] = {}
 
         async def record(_roots: set[str], **kwargs: object) -> None:
