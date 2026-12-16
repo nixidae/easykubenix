@@ -17,6 +17,7 @@ from anyio import Path
 from ekn import kubeclient, schemagate
 from ekn.engine import apply_and_prune
 from ekn.errors import EknError
+from ekn.eval import evaluate_validation_config, evaluate_validation_file
 from ekn.sops import maybe_decrypt
 
 if TYPE_CHECKING:
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from huggorm.jsonprimop import JsonValue
     from kappy.apply import Manifest
 
-    from ekn.eval import ValidationResult
+    from ekn.eval import Instance, ValidationResult
 
 _log = structlog.get_logger()
 
@@ -487,3 +488,17 @@ async def validate(cfg: ValidationResult) -> None:
         )
 
         _log.info("Your manifests are as valid as they can be against Kubernetes %s", c.kubernetes.package.version)
+
+
+async def validate_instance(instance: Instance) -> None:
+    """Evaluate *instance* and `validate` it: what `ekn validate` does.
+
+    A flake needs a customer (`.#myapp`); a file is read at its `attr_path`.
+    """
+    if instance.file is not None:
+        cfg = await evaluate_validation_file(instance.file, instance.attr_path)
+    elif instance.flake_uri is not None and instance.customer is not None:
+        cfg = await evaluate_validation_config(instance.flake_uri, instance.customer)
+    else:
+        raise ValidateError("--flake must include a customer attr (e.g. '.#myapp')")
+    await validate(cfg)

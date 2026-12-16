@@ -52,8 +52,6 @@ from ekn.eval import (
     evaluate_deploy_config,
     evaluate_gitops_manifests,
     evaluate_tofu_units,
-    evaluate_validation_config,
-    evaluate_validation_file,
     evaluate_with_fod_update,
     push_closure_to_store,
     python_profile,
@@ -87,7 +85,7 @@ from ekn.tofu import (
     kubeconfig_from_output as tofu_kubeconfig,
 )
 from ekn.tofuschema import build_schema as build_tofu_schema
-from ekn.validation import load_manifest_objects, prepare_validation_objects, validate
+from ekn.validation import load_manifest_objects, prepare_validation_objects, validate, validate_instance
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
@@ -580,15 +578,7 @@ class Validate(AttrCommand):
     """Boot real etcd+kube-apiserver, apply manifests, and check their schemas."""
 
     async def run(self) -> None:
-        if self.file is not None:
-            cfg = await evaluate_validation_file(self.file, self.attr)
-        else:
-            instance = self.instance
-            if instance.flake_uri is None or instance.customer is None:
-                _log.error("--flake must include a customer attr (e.g. '.#myapp')")
-                raise SystemExit(1)
-            cfg = await evaluate_validation_config(instance.flake_uri, instance.customer)
-        await validate(cfg)
+        await validate_instance(self.instance)
 
 
 class SchemaCheck(FencedCommand):
@@ -840,7 +830,7 @@ class Rollback(AttrCommand):
             raise SystemExit(1) from exc
 
         if self.verify:
-            await Validate.run(cast("Validate", self))
+            await validate_instance(self.instance)
 
         try:
             finalize_branches(".", deploy_branch, source_branch, prepared)

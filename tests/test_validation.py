@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from anyio import Path as AnyioPath
 
-from ekn.validation import ValidateError, load_manifest_objects, prepare_validation_objects
+from ekn.eval import Instance
+from ekn.validation import ValidateError, load_manifest_objects, prepare_validation_objects, validate_instance
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -78,3 +79,9 @@ async def test_a_manifest_that_is_not_a_list_raises(tmp_path: Path) -> None:
     await AnyioPath(manifest_path).write_text('"not a list"')
     with pytest.raises(ValidateError, match="did not produce a list"):
         await load_manifest_objects(str(manifest_path))
+
+
+@pytest.mark.parametrize("instance", [Instance(), Instance.of(flake="github:o/r")])
+async def test_a_flake_without_a_customer_is_refused_before_any_evaluation(instance: Instance) -> None:
+    with pytest.raises(ValidateError, match="must include a customer"):
+        await validate_instance(instance)
