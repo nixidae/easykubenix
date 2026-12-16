@@ -30,7 +30,7 @@ let
   # the right one; from a store path it would find none and fetch the
   # published one, and the nanopynix built here would not be the one the
   # umbrella wired.
-  nanopynix = import sources.nanopynix { inherit pkgs sources; };
+  nanopynix = import sources.pynix { inherit pkgs sources; };
   lane = nanopynix.lanes.${nixLane};
   inherit ((import sources.adios)) adios;
   template = definition: adios definition { };

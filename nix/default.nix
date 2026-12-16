@@ -12,7 +12,7 @@ let
 
   # `ekn`'s source lives in ../ekn, but its dependency closure comes from
   # nanopynix' exported development environment. See shell.nix.
-  nanopynix = import sources.nanopynix { inherit pkgs sources; };
+  nanopynix = import sources.pynix { inherit pkgs sources; };
 
   root = import ../eval.nix { inherit pkgs sources; };
   package-ref = import ./package-ref.nix { inherit pkgs root; };
