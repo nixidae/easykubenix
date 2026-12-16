@@ -554,6 +554,35 @@ class Instance:
     customer: str | None = None
     attr_path: str | None = None
 
+    @classmethod
+    def of(
+        cls, *, file: str | PathLike[str] | None = None, flake: str | None = None, attr: str | None = None
+    ) -> Instance:
+        """The instance `--file`, `--flake URI[#customer]` and `--attr` name.
+
+        A flake URI that is empty or `.` is the current directory.
+        """
+        if flake is None:
+            return cls(file, None, None, attr)
+        uri, _, customer = flake.partition("#")
+        if not uri or uri == ".":
+            uri = str(_SyncPath.cwd())
+        return cls(file, uri, customer or None, attr)
+
+
+async def evaluate(instance: Instance) -> object:
+    """*instance* as plain Python data: what `ekn eval` prints.
+
+    A flake with a customer evaluates its `eknConfig`, and *attr_path* is not read.
+    """
+    if instance.flake_uri is not None:
+        if instance.customer:
+            return await evaluate_flake_ekn(instance.flake_uri, instance.customer)
+        return await evaluate_flake(instance.flake_uri, instance.attr_path)
+    if instance.file is not None:
+        return await evaluate_file(instance.file, instance.attr_path)
+    raise ValueError("specify --file or --flake")
+
 
 async def _resolve_proxy(eval_: nix.Evaluator, instance: Instance) -> nix.Value:
     """Resolve --file/--flake[+--customer] into a proxy, then narrow by
@@ -1916,6 +1945,7 @@ __all__ = [
     "SchemaCheckConfig",
     "SopsAgeIdentity",
     "building_in",
+    "evaluate",
     "evaluate_file",
     "evaluate_file_multi",
     "evaluate_flake",

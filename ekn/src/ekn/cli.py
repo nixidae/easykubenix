@@ -47,11 +47,9 @@ from ekn.eval import (
     DeployEvaluation,
     GitOpsManifestsResult,
     Instance,
+    evaluate,
     evaluate_cache_config,
     evaluate_deploy_config,
-    evaluate_file,
-    evaluate_flake,
-    evaluate_flake_ekn,
     evaluate_gitops_manifests,
     evaluate_tofu_units,
     evaluate_validation_config,
@@ -129,19 +127,8 @@ def _report_server_error(action: str, exc: kr8s.ServerError) -> NoReturn:
     raise SystemExit(1) from exc
 
 
-def _parse_flake(flake_ref: str) -> tuple[str, str | None]:
-    if "#" in flake_ref:
-        uri, _, customer = flake_ref.partition("#")
-    else:
-        uri, customer = flake_ref, None
-    if not uri or uri == ".":
-        uri = str(_Path.cwd())
-    return uri, customer
-
-
 def _instance(file: _Path | None, flake: str | None, attr: str | None) -> Instance:
-    uri, customer = _parse_flake(flake) if flake is not None else (None, None)
-    return Instance(file, uri, customer, attr)
+    return Instance.of(file=file, flake=flake, attr=attr)
 
 
 async def _evaluate(
@@ -150,14 +137,7 @@ async def _evaluate(
     attr: str | None,
 ) -> object:
     try:
-        if flake is not None:
-            uri, customer = _parse_flake(flake)
-            if customer:
-                return await evaluate_flake_ekn(uri, customer)
-            return await evaluate_flake(uri, attr)
-        if file is not None:
-            return await evaluate_file(file, attr)
-        raise ValueError("specify --file or --flake")
+        return await evaluate(_instance(file, flake, attr))
     except NixError as exc:
         _report_nix_error(exc)
 
@@ -603,11 +583,11 @@ class Validate(AttrCommand):
         if self.file is not None:
             cfg = await evaluate_validation_file(self.file, self.attr)
         else:
-            uri, customer = _parse_flake(str(self.flake))
-            if customer is None:
+            instance = self.instance
+            if instance.flake_uri is None or instance.customer is None:
                 _log.error("--flake must include a customer attr (e.g. '.#myapp')")
                 raise SystemExit(1)
-            cfg = await evaluate_validation_config(uri, customer)
+            cfg = await evaluate_validation_config(instance.flake_uri, instance.customer)
         await validate(cfg)
 
 
