@@ -7,9 +7,9 @@ import pytest
 import structlog.testing
 from anyio import Path
 from huggorm.errors import NixError
+from libpynix import Command
 
 from ekn import tofu
-from ekn._cli import Command
 from ekn.cli import KubeApply, Tofu, TofuApply, TofuOutput, parse
 from ekn.errors import EknError
 from ekn.eval import Instance, TofuUnit, evaluate_kubeapply_config

@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from libpynix import build_parser
 
 from ekn import cli, cluster, release, render, schemagate
-from ekn._cli import build_parser
 from ekn.eval import KubeApplyConfigResult
 
 if TYPE_CHECKING:

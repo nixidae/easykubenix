@@ -1,6 +1,6 @@
 """What `ekn` answers when a caller presses Tab.
 
-**The real parser, and the real library.** `ekn._cli.complete` is what `main`
+**The real parser, and the real library.** `libpynix.complete` is what `main`
 calls, and this drives that function -- not a copy of the table it builds. So a
 command that is renamed, an option that is added and a `Literal` that grows a
 member all reach this file on their own.
@@ -9,7 +9,8 @@ member all reach this file on their own.
 out: the shell sends the whole command line in `COMP_LINE` and the cursor
 offset in `COMP_POINT`, and the answer goes to a file descriptor the generated
 script opened, separated by `_ARGCOMPLETE_IFS`. `output_stream` and
-`exit_method` are argcomplete's own seams for reading that answer in-process.
+`exit_method` are argcomplete's own seams for reading that answer in-process;
+libpynix calls its finder without them, so the test swaps in one that passes them.
 `nix/default.nix`'s `ekn-completions` gate covers the other half, which is that
 the built package installs the scripts a shell loads.
 """
@@ -17,21 +18,21 @@ the built package installs the scripts a shell loads.
 from __future__ import annotations
 
 import io
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
-import argcomplete
+import libpynix._finder
 import pytest
-from argcomplete.finders import CompletionFinder
+from libpynix import build_parser, complete
+from libpynix._finder import Finder
 
-from ekn._cli import build_parser, complete
 from ekn.cli import Ekn
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-class QuietFinder(CompletionFinder):
-    """The library's own finder, with its debug stream left alone.
+class QuietFinder(Finder):
+    """libpynix's finder, with its debug stream left alone.
 
     argcomplete opens file descriptor 9 for debug output, and pytest is already
     using that descriptor. `CompletionFinder._init_debug_stream` documents
@@ -74,16 +75,24 @@ SUBCOMMANDS = frozenset(
 
 def candidates(line: str, monkeypatch: pytest.MonkeyPatch) -> set[str]:
     """What a shell would offer for *line*, with the cursor at its end."""
-    monkeypatch.setattr(argcomplete, "autocomplete", QuietFinder())
+    answer = io.StringIO()
+    codes: list[int] = []
+
+    class Captured(QuietFinder):
+        """libpynix's finder, answering into *answer* rather than the shell's descriptor."""
+
+        @override
+        def __call__(self, *args: Any, **kwargs: Any) -> None:
+            super().__call__(*args, **(kwargs | {"output_stream": answer, "exit_method": codes.append}))
+
+    monkeypatch.setattr(libpynix._finder, "Finder", Captured)
     monkeypatch.setenv("_ARGCOMPLETE", "1")
     monkeypatch.setenv("_ARGCOMPLETE_IFS", IFS)
     monkeypatch.setenv("_ARGCOMPLETE_COMP_WORDBREAKS", " \t\n\"'><=;|&(:")
     monkeypatch.setenv("COMP_LINE", line)
     monkeypatch.setenv("COMP_POINT", str(len(line)))
     monkeypatch.setenv("COMP_TYPE", "9")
-    answer = io.StringIO()
-    codes: list[int] = []
-    complete(build_parser(Ekn), output_stream=answer, exit_method=codes.append)
+    complete(build_parser(Ekn))
     assert codes == [0], f"argcomplete exited with {codes}"
     return {candidate for candidate in answer.getvalue().split(IFS) if candidate}
 
@@ -95,7 +104,8 @@ def test_a_real_command_line_is_not_a_completion(monkeypatch: pytest.MonkeyPatch
     """
     monkeypatch.delenv("_ARGCOMPLETE", raising=False)
     calls: list[object] = []
-    complete(build_parser(Ekn), exit_method=calls.append)
+    monkeypatch.setattr(libpynix._finder, "Finder", lambda: calls.append)
+    complete(build_parser(Ekn))
     assert calls == []
 
 
@@ -142,24 +152,11 @@ def test_a_line_offers_what_it_should(line: str, expected: Sequence[str], monkey
     assert candidates(line, monkeypatch) == set(expected)
 
 
-@pytest.mark.xfail(
-    strict=True, reason="argcomplete lexes `#` as the start of a comment; bash does not -- nixidae/nixidae#260"
-)
 def test_an_unquoted_flake_reference_does_not_stop_the_completion(monkeypatch: pytest.MonkeyPatch) -> None:
-    """**The one line this program is typed with that answers wrongly.**
+    """`ekn --flake .#app ren<TAB>` offers `render`.
 
-    `ekn --flake .#app ren<TAB>` should offer `render` and offers every
-    subcommand instead. argcomplete lexes the line with `shlex`, which treats
-    `#` as the start of a comment wherever it stands, so it never sees `ren` at
-    all -- it completes an empty word after `--flake .`. bash itself treats `#`
-    as a comment only at the start of a word, so the shell disagrees with the
-    library here.
-
-    Quoting the reference is the way around it, and the row above holds that
-    line. The mark is `strict`, so this test turns red the day argcomplete
-    stops truncating and someone has to delete it.
-
-    nixidae/nixidae#260 tracks the fix. It is one line in `argcomplete.lexers`:
-    `lexer.commenters = ""`, because a command line is not a script.
+    argcomplete lexes the line with `shlex`, which reads `#` as the start of a
+    comment wherever it stands; bash reads it so only at the start of a word.
+    libpynix's `complete` turns that off (nixidae/nixidae#260).
     """
     assert candidates("ekn --flake .#app ren", monkeypatch) == {"render "}

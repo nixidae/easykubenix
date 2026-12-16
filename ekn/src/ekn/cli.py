@@ -16,6 +16,7 @@ from huggorm.errors import NixError
 from huggorm.jsonprimop import JsonValue
 from kappy.converge import DEFAULT_CONCURRENCY, DEFAULT_SETTLE_SECONDS, DEFAULT_WAIT_SECONDS
 from kappy.readiness import DEFAULT_READY_SECONDS
+from libpynix import Command, build_parser, complete, dispatch, opt, pos
 from pydantic import TypeAdapter, ValidationError
 
 from ekn import (
@@ -31,7 +32,6 @@ from ekn import (
     tracing,
     worktree,
 )
-from ekn._cli import Command, build_parser, complete, dispatch, opt, pos
 from ekn.engine import (
     FIELD_MANAGER,
 )
@@ -853,9 +853,6 @@ class Tofu(AttrCommand):
 
     subcommands = (TofuPlan, TofuApply, TofuOutput, TofuDestroy)
 
-    async def run(self) -> None:
-        self.print_help()
-
 
 class Secrets(UnitTargets, FencedCommand):
     """List the bootstrap credentials this configuration expects.
@@ -1263,7 +1260,8 @@ class Ekn(AttrCommand):
         a whole command. A caller who names neither has asked for the help.
         """
         if self.file is None and self.flake is None:
-            self.print_help()
+            build_parser(Ekn).print_help()
+            raise SystemExit(0)
         result = await _evaluate(self.file, self.flake, self.attr)
         json.dump(result, sys.stdout, indent=2, default=str)
         sys.stdout.write("\n")

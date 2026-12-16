@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 import pygit2
 import pytest
 from json_at import at, mapping_at, text_at
+from libpynix import build_parser
 
 from ekn import cli, packageplaceholders, release, render, worktree
-from ekn._cli import build_parser
 from ekn.git import commit_manifests, diff_manifests
 from ekn.gitops import flatten_manifests
 from ekn.nixyaml import from_yaml
