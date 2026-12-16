@@ -10,7 +10,7 @@
   },
   # The nanopynix lane `ekn` evaluates with: a key of
   # `nanopynix.lanes`, such as `determinate` for Determinate Nix.
-  nixLane ? "stable",
+  nixLane ? "latest",
   modules ? [ ./demo ],
   specialArgs ? { },
   # `root` evaluates an environment: facts, and units of any class (see

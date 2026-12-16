@@ -8,7 +8,7 @@
     config.allowUnfree = true;
     overlays = [ (import ./nix/shared/nix-master.nix sources.nix-master) ];
   },
-  nixLane ? "stable",
+  nixLane ? "latest",
 }:
 let
   easykubenix =
