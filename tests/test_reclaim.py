@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from ekn.cluster import ReclaimError
 from ekn.reclaim import rewrite_managed_fields
 
 _OBJECT = {
@@ -182,7 +183,7 @@ class TestTheCommand:
         )
 
     def _patch(self, monkeypatch: Any, field_manager: str, seen: dict[str, Any]) -> None:
-        import ekn.cli as cli_module
+        import ekn.cluster as cluster_module
 
         async def _evaluate(*_args: Any, **_kwargs: Any) -> Any:
             return self._config(field_manager)
@@ -198,8 +199,8 @@ class TestTheCommand:
         async def _cluster_id(*_args: Any, **_kwargs: Any) -> str:
             return _CLUSTER_UID
 
-        monkeypatch.setattr(cli_module, "evaluate_kubeapply_config", _evaluate)
-        monkeypatch.setattr(cli_module, "reclaim", _reclaim)
+        monkeypatch.setattr(cluster_module, "evaluate_kubeapply_config", _evaluate)
+        monkeypatch.setattr(cluster_module, "reclaim_objects", _reclaim)
         monkeypatch.setattr("ekn.kubeclient.api", _api)
         monkeypatch.setattr("ekn.clusterfence.read_cluster_id", _cluster_id)
 
@@ -229,7 +230,8 @@ class TestTheCommand:
         seen: dict[str, Any] = {}
         self._patch(monkeypatch, "ekn", seen)
 
-        with pytest.raises(SystemExit, match="onto itself"):
+        # A library error; `ekn`'s `_run_profiled` turns it into the exit.
+        with pytest.raises(ReclaimError, match="onto itself"):
             await self._command().run()
 
         assert seen == {}

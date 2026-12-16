@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from ekn import cli, render, schemagate
+from ekn import cli, cluster, render, schemagate
 from ekn._cli import build_parser
 from ekn.eval import KubeApplyConfigResult
 
@@ -128,9 +128,9 @@ async def test_clusterdiff_filters_before_decryption_and_keeps_cluster_fence(
     async def connect() -> object:
         return api
 
-    async def fence(_self: object, actual_api: object, actual_cfg: object) -> None:
+    async def fence(actual_api: object, declared: object, *, environment: str, override: bool) -> None:
         assert actual_api is api
-        assert actual_cfg is cfg
+        assert (declared, environment, override) == (cfg.cluster_uid, cfg.environment, False)
         calls.append("fence")
 
     async def diff(manifests: object, **kwargs: object) -> str:
@@ -139,11 +139,11 @@ async def test_clusterdiff_filters_before_decryption_and_keeps_cluster_fence(
         calls.append("diff")
         return "visible custom resource diff\n"
 
-    monkeypatch.setattr(cli, "evaluate_kubeapply_config", evaluate)
-    monkeypatch.setattr(cli, "maybe_decrypt", decrypt)
+    monkeypatch.setattr(cluster, "evaluate_kubeapply_config", evaluate)
+    monkeypatch.setattr(cluster, "maybe_decrypt", decrypt)
     monkeypatch.setattr("ekn.kubeclient.api", connect)
-    monkeypatch.setattr(cli.ClusterDiff, "_fence", fence)
-    monkeypatch.setattr(cli, "cluster_diff", diff)
+    monkeypatch.setattr("ekn.clusterfence.require", fence)
+    monkeypatch.setattr(cluster, "cluster_diff", diff)
     await cli.ClusterDiff(file=".", skip_crds=skip_crds).run()
     assert decrypted == selected
     assert calls == ["fence", "diff"]

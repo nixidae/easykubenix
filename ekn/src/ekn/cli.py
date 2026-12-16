@@ -23,6 +23,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ekn import (
     cachepush,
+    cluster,
     clusterfence,
     fastcache,
     kubeapply,
@@ -34,7 +35,6 @@ from ekn import (
     worktree,
 )
 from ekn._cli import Command, build_parser, complete, dispatch, opt, pos
-from ekn.clusterdiff import cluster_diff
 from ekn.engine import (
     FIELD_MANAGER,
     apply_and_prune,
@@ -47,14 +47,12 @@ from ekn.eval import (
     DeployEvaluation,
     GitOpsManifestsResult,
     Instance,
-    KubeApplyConfigResult,
     evaluate_cache_config,
     evaluate_deploy_config,
     evaluate_file,
     evaluate_flake,
     evaluate_flake_ekn,
     evaluate_gitops_manifests,
-    evaluate_kubeapply_config,
     evaluate_schemacheck_config,
     evaluate_tofu_units,
     evaluate_validation_config,
@@ -85,11 +83,9 @@ from ekn.gitops import (
 from ekn.nixyaml import from_go_like_yaml_stream, from_yaml11_stream, from_yaml_stream, to_yaml
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
 from ekn.program import program
-from ekn.reclaim import reclaim
 from ekn.render import RenderOptions, render, yaml_stream
 from ekn.schemacheck import Catalog, GroupVersionKind
 from ekn.schemasource import load_yannh
-from ekn.sops import maybe_decrypt
 from ekn.tofu import (
     TofuError,
     dependents as tofu_dependents,
@@ -244,11 +240,10 @@ class FencedCommand(AttrCommand):
     `rollback` -- and an option they cannot act on is an option somebody
     will try.
 
-    `_fence` goes immediately after the `kr8s.asyncio.api(...)` that a
-    subclass builds, and above the first thing that writes. In `kubeapply`
-    that means above `ensure_age_identities`, which creates a Namespace and a
-    Secret, and above `kubeapply.hold_the_engine`, which scales workloads down: both
-    run before any manifest is applied.
+    The check is the library's: `ekn.cluster.connect` and `ekn.kubeapply`
+    call `clusterfence.require` right after they open the API, above the
+    first thing that writes. A subclass passes the flag on as
+    `unidentified_cluster`.
     """
 
     i_dont_know_which_cluster_this_is: bool = opt(
@@ -256,14 +251,6 @@ class FencedCommand(AttrCommand):
         help="Run although ekn.clusterUid is unset. It does not override a mismatch: a configuration "
         "that names a different cluster is a disagreement, not a missing answer.",
     )
-
-    async def _fence(self, api: kr8s.asyncio.Api, cfg: KubeApplyConfigResult) -> str | None:
-        return await clusterfence.require(
-            api,
-            cfg.cluster_uid,
-            environment=cfg.environment,
-            override=self.i_dont_know_which_cluster_this_is,
-        )
 
 
 class Eval(AttrCommand):
@@ -1371,37 +1358,21 @@ class Secrets(UnitTargets, FencedCommand):
 
     async def run(self) -> None:
         try:
-            cfg = await evaluate_kubeapply_config(self.instance, self.targets)
+            rows = await cluster.expected_seeds(
+                self.instance, targets=self.targets, unidentified_cluster=self.i_dont_know_which_cluster_this_is
+            )
         except NixError as exc:
             _report_nix_error(exc)
         except ValidationError as exc:
             _report_validation_error("kubeapply config", exc)
-
-        rows = seeds.describe(cfg.objects)
         if not rows:
             _log.info("no bootstrap credentials are expected")
             return
-
-        api: kr8s.asyncio.Api | None = None
-        try:
-            api = await kubeclient.api()
-        except Exception:
-            # Any failure to reach a cluster means the same thing here, and
-            # it is not an error: the point of this command is to answer
-            # before a cluster exists.
-            _log.info("no cluster reachable; reporting what is expected only")
-            _log.debug("cluster unreachable", exc_info=True)
-        else:
-            # Only when one was reached. This command answers before a cluster
-            # exists, which is the shape above; a cluster that *is* reachable
-            # and is the wrong one gives a wrong checklist, so that refuses.
-            await self._fence(api, cfg)
-
         # A table, not one structured log line per seed. The columns are
         # wide -- a variable name and a namespace/kind/name -- so at five or
         # ten seeds the log form stops being readable, and reading it is the
         # whole job of this command.
-        print(seeds.table(await seeds.inspect(rows, api=api)))
+        print(seeds.table(rows))
 
 
 class ClusterDiff(UnitTargets, FencedCommand):
@@ -1423,20 +1394,16 @@ class ClusterDiff(UnitTargets, FencedCommand):
 
     async def run(self) -> None:
         try:
-            cfg = await evaluate_kubeapply_config(self.instance, self.targets)
+            diff_output = await cluster.diff(
+                self.instance,
+                targets=self.targets,
+                skip_crds=self.skip_crds,
+                unidentified_cluster=self.i_dont_know_which_cluster_this_is,
+            )
         except NixError as exc:
             _report_nix_error(exc)
         except ValidationError as exc:
             _report_validation_error("kubeapply config", exc)
-        objects = [
-            await maybe_decrypt(obj)
-            for obj in cfg.objects
-            if not (self.skip_crds and obj.get("kind") == "CustomResourceDefinition")
-        ]
-        api = await kubeclient.api()
-        await self._fence(api, cfg)
-        try:
-            diff_output = await cluster_diff(objects, api=api, skip_crds=self.skip_crds)
         except kr8s.ServerError as exc:
             _report_server_error("clusterdiff", exc)
         if diff_output:
@@ -1486,25 +1453,22 @@ class Reclaim(UnitTargets, FencedCommand):
             # Ownership moves onto one manager, and each unit may name its own.
             raise SystemExit("reclaim takes one --target")
         try:
-            cfg = await evaluate_kubeapply_config(self.instance, self.targets)
+            done = await cluster.reclaim(
+                self.instance,
+                target=self.targets[0] if self.targets else None,
+                old=self.field_manager_from or (),
+                dry_run=self.dry_run,
+                unidentified_cluster=self.i_dont_know_which_cluster_this_is,
+            )
         except NixError as exc:
             _report_nix_error(exc)
         except ValidationError as exc:
             _report_validation_error("kubeapply config", exc)
-        # The manager this apply would write as, which is the one ownership
-        # has to end up on: the last group's -- the named target's, or the
-        # instance's for a whole-instance run.
-        new = cfg.groups[-1].field_manager
-        old = self.field_manager_from or [FIELD_MANAGER]
-        if new in set(old):
-            raise SystemExit(f"refusing to reclaim {new!r} onto itself; --field-manager-from names the *old* manager")
-        api = await kubeclient.api()
-        await self._fence(api, cfg)
-        try:
-            changed = await reclaim(cfg.objects, api, old=old, new=new, dry_run=self.dry_run)
         except kr8s.ServerError as exc:
             _report_server_error("reclaim", exc)
-        _log.info("reclaim complete", objects=len(cfg.objects), changed=changed, new=new, dry_run=self.dry_run)
+        _log.info(
+            "reclaim complete", objects=done.objects, changed=done.changed, new=done.manager, dry_run=self.dry_run
+        )
 
 
 class PushCache(NixCommand):
