@@ -53,7 +53,6 @@ from ekn.eval import (
     evaluate_file,
     evaluate_flake,
     evaluate_flake_ekn,
-    evaluate_generated_with_spec,
     evaluate_gitops_manifests,
     evaluate_kubeapply_config,
     evaluate_schemacheck_config,
@@ -84,9 +83,10 @@ from ekn.gitops import (
     flatten_manifests,
 )
 from ekn.nixyaml import from_go_like_yaml_stream, from_yaml11_stream, from_yaml_stream, to_yaml
-from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation, warn_unwrapped_packages
+from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
 from ekn.program import program
 from ekn.reclaim import reclaim
+from ekn.render import RenderOptions, render, yaml_stream
 from ekn.schemacheck import Catalog, GroupVersionKind
 from ekn.schemasource import load_yannh
 from ekn.sops import maybe_decrypt
@@ -312,37 +312,17 @@ class Render(UnitTargets, AttrCommand):
     )
 
     async def run(self) -> None:
+        options = RenderOptions(
+            targets=tuple(self.targets),
+            validate=self.validate,
+            skip_crds=self.skip_crds,
+            package_placeholders=self.package_placeholders,
+        )
         try:
-            with package_placeholder_evaluation(enabled=self.package_placeholders):
-                manifests, spec_dir = await evaluate_generated_with_spec(
-                    self.instance, with_spec=self.validate, targets=self.targets
-                )
+            documents = await render(self.instance, options)
         except NixError as exc:
             _report_nix_error(exc)
-        except ValueError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
-        if not isinstance(manifests, list):
-            _log.error("expected a list result, got %s", type(manifests).__name__)
-            raise SystemExit(1)
-        if spec_dir is not None:
-            # stderr: stdout is the YAML.
-            await schemagate.check_schemas(
-                cast("list[dict[str, Any]]", manifests),
-                lambda catalog: schemagate.load_spec(catalog, spec_dir),
-                stream=sys.stderr,
-            )
-        if self.package_placeholders:
-            warn_unwrapped_packages(
-                [
-                    obj
-                    for obj in manifests
-                    if not (self.skip_crds and isinstance(obj, dict) and obj.get("kind") == "CustomResourceDefinition")
-                ]
-            )
-        for _, content in flatten_manifests(manifests, skip_crds=self.skip_crds):
-            sys.stdout.write("---\n")
-            sys.stdout.write(content)
+        sys.stdout.write(yaml_stream(documents))
 
 
 class Diff(AttrCommand):

@@ -9,7 +9,7 @@ import pygit2
 import pytest
 from json_at import at, mapping_at, text_at
 
-from ekn import cli, packageplaceholders, worktree
+from ekn import cli, packageplaceholders, render, worktree
 from ekn._cli import build_parser
 from ekn.git import commit_manifests, diff_manifests
 from ekn.gitops import flatten_manifests
@@ -85,7 +85,7 @@ async def test_render_flag_controls_evaluation(monkeypatch: pytest.MonkeyPatch, 
         assert os.environ.get(VARIABLE) == ("1" if enabled else None)
         return [], None
 
-    monkeypatch.setattr(cli, "evaluate_generated_with_spec", evaluate)
+    monkeypatch.setattr(render, "evaluate_generated_with_spec", evaluate)
     await cli.Render(file=".", package_placeholders=enabled).run()
     assert os.environ[VARIABLE] == "inherited"
 
