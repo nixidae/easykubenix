@@ -257,9 +257,48 @@ async def test_kubeconfig_from_output_reports_a_missing_output(
     monkeypatch.setenv("TOFU_LOG", str(tmp_path / "calls"))
     unit = _unit(tmp_path, "infra", _fake_tofu(tmp_path, "tofu", _OUTPUT_FAILS), {})
 
-    with pytest.raises(TofuError, match="tofu output -raw kubeconfig"):
+    with pytest.raises(TofuError, match="tofu output -raw kubeconfig") as raised:
         async with kubeconfig_from_output(unit, "kubeconfig", Path(tmp_path / "work")):
             pass
+    assert "backend and its credentials" in str(raised.value)
+
+
+class TestUnitKubeconfig:
+    """`tofu.unit_kubeconfig`: `ekn kubeapply --kubeconfig-from-tofu UNIT:OUTPUT`."""
+
+    @pytest.mark.parametrize("spec", ["infra", "infra:", ":kubeconfig"])
+    async def test_it_needs_unit_and_output(self, spec: str) -> None:
+        with pytest.raises(TofuError, match="UNIT:OUTPUT"):
+            async with tofu.unit_kubeconfig(Instance(file="."), spec):
+                pass
+
+    async def test_an_unknown_unit_is_a_tofu_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        async def unknown(*_args: object) -> list[TofuUnit]:
+            raise ValueError('no deployment unit with class "tf" named nope')
+
+        monkeypatch.setattr(tofu, "evaluate_tofu_units", unknown)
+
+        with pytest.raises(TofuError, match="named nope"):
+            async with tofu.unit_kubeconfig(Instance(file="."), "nope:kubeconfig"):
+                pass
+
+    async def test_it_reads_the_last_unit_of_the_chain(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        unit = _unit(tmp_path, "infra", _fake_tofu(tmp_path, "tofu", _OUTPUTS), {})
+        asked: list[str] = []
+
+        async def units(_instance: Instance, target: str) -> list[TofuUnit]:
+            asked.append(target)
+            return [unit]
+
+        monkeypatch.setenv("TOFU_LOG", str(tmp_path / "calls"))
+        monkeypatch.setattr(tofu, "evaluate_tofu_units", units)
+        monkeypatch.setattr(tofu, "WORK_ROOT", str(tmp_path / "work"))
+
+        async with tofu.unit_kubeconfig(Instance(file="."), "infra:kubeconfig") as path:
+            assert await Path(path).read_text() == "apiVersion: v1\n"
+        assert asked == ["infra"]
 
 
 class TestCommandLine:

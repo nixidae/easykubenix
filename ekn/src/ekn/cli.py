@@ -46,7 +46,6 @@ from ekn.eval import (
     Instance,
     evaluate,
     evaluate_gitops_manifests,
-    evaluate_tofu_units,
     evaluate_with_fod_update,
     python_profile,
     verbose_session,
@@ -62,10 +61,6 @@ from ekn.nixyaml import from_go_like_yaml_stream, from_yaml11_stream, from_yaml_
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
 from ekn.program import program
 from ekn.render import RenderOptions, render, yaml_stream
-from ekn.tofu import (
-    TofuError,
-    kubeconfig_from_output as tofu_kubeconfig,
-)
 from ekn.tofuschema import build_schema as build_tofu_schema
 from ekn.validation import load_manifest_objects, prepare_validation_objects, validate_instance
 
@@ -664,33 +659,12 @@ class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
         """
         if self.kubeconfig_from_tofu is None:
             return None
-        unit_name, _, output_name = self.kubeconfig_from_tofu.partition(":")
-        if not unit_name or not output_name:
-            _log.error("--kubeconfig-from-tofu takes UNIT:OUTPUT")
-            raise SystemExit(1)
         try:
-            units = await evaluate_tofu_units(self.instance, unit_name)
-            return await stack.enter_async_context(tofu_kubeconfig(units[-1], output_name))
+            return await stack.enter_async_context(tofu.unit_kubeconfig(self.instance, self.kubeconfig_from_tofu))
         except NixError as exc:
             _report_nix_error(exc)
         except ValidationError as exc:
             _report_validation_error("tofu units", exc)
-        except TofuError as exc:
-            # Its own message, because the raw one reads "tofu output -raw
-            # kubeconfig exited 1" in the middle of a Kubernetes deploy. The
-            # usual cause is the tf unit's backend -- unreachable, or
-            # credentials this operator does not have -- and nothing about
-            # `kubeapply` suggests a backend was involved at all.
-            _log.error(
-                f"{exc}\n"
-                f"Reading output {output_name!r} needs unit {unit_name!r}'s state, so it needs that "
-                "unit's backend and its credentials. Use an ordinary kubeconfig "
-                "(KUBECONFIG, or kubectl's current context) if this apply should not depend on them."
-            )
-            raise SystemExit(1) from exc
-        except ValueError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
 
     async def run(self) -> None:
         # Declared and refused, rather than deleted. A caller who scripted it

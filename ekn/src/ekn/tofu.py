@@ -42,6 +42,7 @@ import anyio
 import anyio.to_thread
 import structlog
 from anyio import Path
+from pydantic import ValidationError
 
 from ekn import schemagate
 from ekn.errors import EknError
@@ -311,7 +312,17 @@ async def kubeconfig_from_output(
     kubeconfig is a credential, and a default-mode temporary file in a shared
     `/tmp` is readable by every other user on the machine.
     """
-    content = await output(unit, output_name, root)
+    try:
+        content = await output(unit, output_name, root)
+    except TofuError as exc:
+        # The bare message reads "tofu output -raw kubeconfig exited 1" in the
+        # middle of a Kubernetes apply, which names no backend at all.
+        msg = (
+            f"{exc}\nReading output {output_name!r} needs unit {unit.name!r}'s state, so it needs that "
+            "unit's backend and its credentials. Use an ordinary kubeconfig "
+            "(KUBECONFIG, or kubectl's current context) if this apply should not depend on them."
+        )
+        raise TofuError(msg) from exc
     handle, path = tempfile.mkstemp(prefix="ekn-kubeconfig-", suffix=".yaml")
     try:
         with os.fdopen(handle, "w") as stream:
@@ -323,6 +334,27 @@ async def kubeconfig_from_output(
             # Expected: the caller has no reason to remove it, but a crash
             # between mkstemp and here would leave nothing to unlink.
             await Path(path).unlink()
+
+
+@asynccontextmanager
+async def unit_kubeconfig(instance: Instance, spec: str) -> AsyncGenerator[str]:
+    """The output `UNIT:OUTPUT` of *instance*, as a temporary kubeconfig path.
+
+    For a single operator bootstrapping a cluster a `tf` unit just built. It
+    makes the apply depend on that unit's backend and credentials, so a shared
+    environment uses an ordinary kubeconfig instead.
+    """
+    unit_name, _, output_name = spec.partition(":")
+    if not unit_name or not output_name:
+        raise TofuError(f"{spec!r}: a tofu kubeconfig is named as UNIT:OUTPUT")
+    try:
+        units = await evaluate_tofu_units(instance, unit_name)
+    except ValidationError:
+        raise
+    except ValueError as exc:
+        raise TofuError(str(exc)) from exc
+    async with kubeconfig_from_output(units[-1], output_name) as path:
+        yield path
 
 
 class OrphanScan(NamedTuple):
@@ -510,6 +542,7 @@ __all__ = [
     "prepare",
     "run_chain",
     "state_location",
+    "unit_kubeconfig",
     "unit_output",
     "warn_orphans",
 ]
