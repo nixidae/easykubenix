@@ -66,7 +66,6 @@ async def test_a_deploy_reads_one_evaluation(monkeypatch: pytest.MonkeyPatch, ve
         (release, "evaluate_gitops_manifests"),
         (validation, "evaluate_validation_file"),
         (validation, "evaluate_validation_config"),
-        (cli, "evaluate_cache_config"),
         (tofu, "evaluate_tofu_units"),
     ):
         monkeypatch.setattr(module, name, evaluate_again)

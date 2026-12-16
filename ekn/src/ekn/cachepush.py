@@ -54,7 +54,7 @@ async def _push_one_cache(
     allow_failure: bool,
     accept_new_host_keys: bool = True,
 ) -> None:
-    """One destination of `ekn.cacheTo`. See `_push_ekn_cache`."""
+    """One destination of `ekn.cacheTo`. See `push_cache_config`."""
     if timeout_sec is not None:
         _log.info(f"pushing {len(cache_paths)} path(s) to {cache_to} (up to {timeout_sec:g}s)")
 

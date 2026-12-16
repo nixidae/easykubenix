@@ -20,7 +20,6 @@ from kappy.readiness import DEFAULT_READY_SECONDS
 from pydantic import TypeAdapter, ValidationError
 
 from ekn import (
-    cachepush,
     check,
     cluster,
     fastcache,
@@ -43,17 +42,14 @@ from ekn.engine import (
 )
 from ekn.errors import EknError
 from ekn.eval import (
-    CacheConfigResult,
     Instance,
     evaluate,
-    evaluate_cache_config,
     evaluate_gitops_manifests,
     evaluate_tofu_units,
     evaluate_with_fod_update,
     push_closure_to_store,
     python_profile,
     realise_attr,
-    timed_stage,
     verbose_session,
 )
 from ekn.git import (
@@ -317,21 +313,6 @@ class CachePushCommand(AttrCommand):
         "exit, and reads this as EKN_CACHE_ALLOW_FAILURE to decide for itself.",
     )
 
-    async def push_cache(self, cache: CacheConfigResult | None = None) -> None:
-        """Run the push this command's flags ask for, timed and labelled.
-
-        `cache` is the push from the evaluation the command acts on. Without
-        it the push evaluates again, which reads the working tree again
-        (#1130)."""
-        if not self.cache_push:
-            _log.info("--no-cache-push: not pushing to ekn.cacheTo")
-            return
-        with timed_stage(f"{self.cli_name or type(self).__name__.lower()}: cache-push (total, incl. network copy)"):
-            if cache is None:
-                await _push_ekn_cache(self.file, self.flake, self.attr, allow_failure=self.cache_allow_failure)
-            else:
-                await cachepush.push_cache_config(cache, allow_failure=self.cache_allow_failure)
-
 
 class Commit(AttrCommand):
     """Render manifests and write them to the GitOps deploy (and paired
@@ -365,24 +346,6 @@ async def _push_cache(  # noqa: PLR0913 -- tracked complexity/arg-count debt, se
     except NixError as exc:
         _report_nix_error(exc)
     _log.info(f"pushed {path} to {to}")
-
-
-async def _push_ekn_cache(file: _Path | None, flake: str | None, attr: str | None, *, allow_failure: bool) -> None:
-    """`Deploy`'s automatic pre-git-push cache push, sourced entirely from
-    `ekn.cacheTo` -- a list of destination URIs, and no other knob.
-
-    Must run and (by default) succeed *before* the git commit/push that
-    triggers GitOps sync: CSI-mounted store paths referenced in the
-    manifests about to be applied need to already be substitutable, or
-    those pods fail to start the moment ArgoCD/Flux syncs.
-    """
-    try:
-        cfg = await evaluate_cache_config(_instance(file, flake, attr))
-    except NixError as exc:
-        _report_nix_error(exc)
-    except ValidationError as exc:
-        _report_validation_error("cache config", exc)
-    await cachepush.push_cache_config(cfg, allow_failure=allow_failure)
 
 
 class Validate(AttrCommand):

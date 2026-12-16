@@ -12,7 +12,7 @@ import pytest
 from json_at import at, list_at, text_at
 from kappy.apply import ObjectKey
 
-from ekn import enginepause, fastcache, kubeapply, livestate, release
+from ekn import cachepush, enginepause, fastcache, kubeapply, livestate, release
 from ekn.cli import (
     ClusterDiff,
     Deploy,
@@ -22,7 +22,6 @@ from ekn.cli import (
     Render,
     Secrets,
     YamlToJson,
-    _push_ekn_cache,
 )
 from ekn.errors import EknError
 from ekn.eval import (
@@ -446,33 +445,30 @@ class TestCachePushTimeout:
         *,
         timeout_sec: float | None,
         push: object,
-    ) -> list[float | None]:
-        """Point `_push_ekn_cache` at a config with `timeout_sec` and a
-        recording push. Returns the list the timeout is recorded into."""
+    ) -> tuple[list[float | None], CacheConfigResult]:
+        """A config with `timeout_sec`, and a recording push. Returns the
+        list the timeout is recorded into, and the config."""
         seen: list[float | None] = []
-
-        async def cache_config(*_args: object, **_kwargs: object) -> CacheConfigResult:
-            return CacheConfigResult(
-                cache_to=["ssh-ng://nix@unreachable.invalid"],
-                cache_paths=["/nix/store/deadbeefdeadbeefdeadbeefdeadbeef-manifest.json"],
-                cache_timeout_sec=timeout_sec,
-            )
 
         async def push_closure(*_args: object, timeout_sec: float | None = None, **_kwargs: object) -> None:
             seen.append(timeout_sec)
             await push()  # type: ignore[operator]
 
-        monkeypatch.setattr("ekn.cli.evaluate_cache_config", cache_config)
         monkeypatch.setattr("ekn.cachepush.push_closure_to_store", push_closure)
-        return seen
+        cfg = CacheConfigResult(
+            cache_to=["ssh-ng://nix@unreachable.invalid"],
+            cache_paths=["/nix/store/deadbeefdeadbeefdeadbeefdeadbeef-manifest.json"],
+            cache_timeout_sec=timeout_sec,
+        )
+        return seen, cfg
 
     async def test_timeout_reaches_the_push(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def fine() -> None:
             return None
 
-        seen = self._stub(monkeypatch, timeout_sec=42, push=fine)
+        seen, cfg = self._stub(monkeypatch, timeout_sec=42, push=fine)
 
-        await _push_ekn_cache(None, ".#test", None, allow_failure=False)
+        await cachepush.push_cache_config(cfg, allow_failure=False)
 
         assert seen == [42]
 
@@ -480,10 +476,10 @@ class TestCachePushTimeout:
         async def slow() -> None:
             raise TimeoutError
 
-        self._stub(monkeypatch, timeout_sec=1, push=slow)
+        _seen, cfg = self._stub(monkeypatch, timeout_sec=1, push=slow)
 
         with pytest.raises(EknError) as exc:
-            await _push_ekn_cache(None, ".#test", None, allow_failure=False)
+            await cachepush.push_cache_config(cfg, allow_failure=False)
         assert exc.value.logged
 
     async def test_allow_failure_covers_a_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -493,23 +489,23 @@ class TestCachePushTimeout:
         async def slow() -> None:
             raise TimeoutError
 
-        self._stub(monkeypatch, timeout_sec=1, push=slow)
+        _seen, cfg = self._stub(monkeypatch, timeout_sec=1, push=slow)
 
-        await _push_ekn_cache(None, ".#test", None, allow_failure=True)
+        await cachepush.push_cache_config(cfg, allow_failure=True)
 
     async def test_null_timeout_waits_forever(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def fine() -> None:
             return None
 
-        seen = self._stub(monkeypatch, timeout_sec=None, push=fine)
+        seen, cfg = self._stub(monkeypatch, timeout_sec=None, push=fine)
 
-        await _push_ekn_cache(None, ".#test", None, allow_failure=False)
+        await cachepush.push_cache_config(cfg, allow_failure=False)
 
         assert seen == [None]
 
     async def test_the_option_reaches_the_config(self, tmp_path: Path) -> None:
         """The chain unstubbed: `ekn.cacheTimeoutSec` as written, through
-        `evaluate_cache_config`, into the field `_push_ekn_cache` reads. A
+        `evaluate_cache_config`, into the field `cachepush.push_cache_config` reads. A
         default that never reached Python would leave the deploy exactly as
         unbounded as it was before.
 

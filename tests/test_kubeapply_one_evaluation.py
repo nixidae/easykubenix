@@ -42,9 +42,6 @@ async def test_the_push_is_the_applied_evaluations(monkeypatch: pytest.MonkeyPat
             }
         )
 
-    async def evaluate_again(*_args: Any, **_kwargs: Any) -> CacheConfigResult:
-        raise AssertionError("the push evaluated the configuration a second time")
-
     async def push(cfg: CacheConfigResult, **_kwargs: Any) -> None:
         pushed.append(cfg)
 
@@ -55,7 +52,6 @@ async def test_the_push_is_the_applied_evaluations(monkeypatch: pytest.MonkeyPat
         raise StopError
 
     monkeypatch.setattr(kubeapply, "evaluate_kubeapply_config", evaluate)
-    monkeypatch.setattr(cli, "evaluate_cache_config", evaluate_again)
     monkeypatch.setattr(cachepush, "push_cache_config", push)
     monkeypatch.setattr(kubeapply, "run_pre_apply", nothing)
     monkeypatch.setattr(kr8s.asyncio, "api", api)
