@@ -28,6 +28,7 @@ from anyio import Path
 from kr8s import ServerError
 from kr8s.asyncio.objects import APIObject, Namespace, new_class
 
+from ekn.errors import EknError
 from ekn.schemacheck import Origin
 
 if TYPE_CHECKING:
@@ -84,8 +85,7 @@ async def load_spec_dir(catalog: Catalog, spec_dir: str) -> int:
             catalog.add_openapi_v3(json.loads(await entry.read_text()), Origin.SPEC)
             count += 1
     if count == 0:
-        _log.error("no OpenAPI v3 group-version files in the spec directory", spec_dir=spec_dir)
-        raise SystemExit(1)
+        raise EknError(f"no OpenAPI v3 group-version files in the spec directory {spec_dir}")
     return count
 
 

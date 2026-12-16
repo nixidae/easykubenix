@@ -10,9 +10,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 import anyio.abc
+import kr8s
 import structlog
 from anyio import Path
 
+from ekn import kubeclient, schemagate
+from ekn.engine import apply_and_prune
+from ekn.errors import EknError
 from ekn.sops import maybe_decrypt
 
 if TYPE_CHECKING:
@@ -21,7 +25,14 @@ if TYPE_CHECKING:
     from huggorm.jsonprimop import JsonValue
     from kappy.apply import Manifest
 
+    from ekn.eval import ValidationResult
+
 _log = structlog.get_logger()
+
+
+class ValidateError(EknError):
+    """The temporary control plane did not start, or the manifest is not a list of objects."""
+
 
 #: How long a child gets to answer SIGTERM before it is killed. It only has to
 #: cover etcd and kube-apiserver shutting down a store nothing will read again.
@@ -101,8 +112,7 @@ async def load_manifest_objects(manifest_path: str) -> list[dict[str, Any]]:
     manifest_list: JsonValue = json.loads(await Path(manifest_path).read_text())
     unwrapped = manifest_list["items"] if isinstance(manifest_list, dict) else manifest_list
     if not isinstance(unwrapped, list):
-        _log.error("internal.manifestJSONFile did not produce a list of objects")
-        raise SystemExit(1)
+        raise ValidateError("internal.manifestJSONFile did not produce a list of objects")
     # internal.manifestJSONFile always contains one k8s object dict per list
     # entry -- see kubernetes.nix's `internal.nix`.
     return cast("list[dict[str, Any]]", unwrapped)
@@ -314,8 +324,7 @@ class EphemeralControlPlane:
             env=self.env,
         )
         if rc != 0:
-            _log.error("kubeadm certs phase failed\n%s", err)
-            raise SystemExit(1)
+            raise ValidateError(f"kubeadm certs phase failed\n{err}")
 
         rc, _, err = await exec_capture(
             "kubeadm",
@@ -328,8 +337,7 @@ class EphemeralControlPlane:
             env=self.env,
         )
         if rc != 0:
-            _log.error("kubeadm kubeconfig phase failed\n%s", err)
-            raise SystemExit(1)
+            raise ValidateError(f"kubeadm kubeconfig phase failed\n{err}")
 
     async def _start_etcd(self, tmp: Path) -> None:
         _log.info("starting etcd")
@@ -377,7 +385,7 @@ class EphemeralControlPlane:
             _log.error("etcd failed to start\n%s", err)
             if self._etcd_proc.returncode is not None:
                 _log.error(await drain(self._etcd_proc.stderr))
-            raise SystemExit(1)
+            raise ValidateError("etcd failed to start", logged=True)
 
     async def _start_apiserver(self) -> None:
         _log.info("starting kube-apiserver")
@@ -430,7 +438,7 @@ class EphemeralControlPlane:
             _log.error("kube-apiserver failed to start\n%s", err)
             if self._apiserver_proc.returncode is not None:
                 _log.error(await drain(self._apiserver_proc.stderr))
-            raise SystemExit(1)
+            raise ValidateError("kube-apiserver failed to start", logged=True)
 
     async def _teardown(self) -> None:
         for proc in (self._etcd_proc, self._apiserver_proc):
@@ -438,3 +446,44 @@ class EphemeralControlPlane:
                 await terminate_process(proc)
         if self._tmp is not None:
             shutil.rmtree(self._tmp, ignore_errors=True)
+
+
+async def validate(cfg: ValidationResult) -> None:
+    """Apply an evaluated configuration to a temporary API server and check its schemas.
+
+    Raises `ValidateError` when the apply fails, and `schemagate.SchemaCheckError` on a violation.
+    """
+    c = cfg.config
+
+    manifest_path = c.internal.manifest_json_file.out_path
+    novalidate_keys = {(k["kind"], k["namespace"], k["name"]) for k in c.novalidate_keys}
+
+    async with EphemeralControlPlane(
+        k8s_bin=c.kubernetes.package.out_path + "/bin",
+        etcd_bin=c.validation.etcd_package.out_path + "/bin",
+        service_subnet=c.validation.service_subnet,
+        kubeadm_config=c.validation.kubeadm_config,
+    ) as plane:
+        _log.info("applying manifests")
+        objects = await prepare_validation_objects(manifest_path, novalidate_keys)
+        kr8s_api = await kubeclient.api(kubeconfig=str(plane.kubeconfig))
+        try:
+            await apply_and_prune(
+                objects,
+                api=kr8s_api,
+                environment=c.ekn.environment,
+                resource_priority=c.ekn.resource_priority,
+            )
+        except kr8s.ServerError as exc:
+            body = exc.response.text if exc.response is not None else None
+            _log.error("apply failed\n%s\nresponse body: %s", exc, body)
+            raise ValidateError("apply failed", logged=True) from exc
+        except Exception as exc:
+            raise ValidateError(f"apply failed\n{exc}") from exc
+
+        spec_dir = c.validation.openapi_spec
+        await schemagate.check_schemas(
+            await load_manifest_objects(manifest_path), lambda catalog: schemagate.load_spec(catalog, spec_dir)
+        )
+
+        _log.info("Your manifests are as valid as they can be against Kubernetes %s", c.kubernetes.package.version)

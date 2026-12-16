@@ -48,7 +48,6 @@ from ekn.eval import (
     GitOpsManifestsResult,
     Instance,
     KubeApplyConfigResult,
-    ValidationResult,
     evaluate_cache_config,
     evaluate_deploy_config,
     evaluate_file,
@@ -101,7 +100,7 @@ from ekn.tofu import (
     run_chain,
 )
 from ekn.tofuschema import build_schema as build_tofu_schema
-from ekn.validation import EphemeralControlPlane, load_manifest_objects, prepare_validation_objects
+from ekn.validation import load_manifest_objects, prepare_validation_objects, validate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -651,43 +650,6 @@ class Validate(AttrCommand):
                 raise SystemExit(1)
             cfg = await evaluate_validation_config(uri, customer)
         await validate(cfg)
-
-
-async def validate(cfg: ValidationResult) -> None:
-    """Apply an evaluated configuration to a temporary API server and check its schemas."""
-    c = cfg.config
-
-    manifest_path = c.internal.manifest_json_file.out_path
-    novalidate_keys = {(k["kind"], k["namespace"], k["name"]) for k in c.novalidate_keys}
-
-    async with EphemeralControlPlane(
-        k8s_bin=c.kubernetes.package.out_path + "/bin",
-        etcd_bin=c.validation.etcd_package.out_path + "/bin",
-        service_subnet=c.validation.service_subnet,
-        kubeadm_config=c.validation.kubeadm_config,
-    ) as plane:
-        _log.info("applying manifests")
-        objects = await prepare_validation_objects(manifest_path, novalidate_keys)
-        kr8s_api = await kubeclient.api(kubeconfig=str(plane.kubeconfig))
-        try:
-            await apply_and_prune(
-                objects,
-                api=kr8s_api,
-                environment=c.ekn.environment,
-                resource_priority=c.ekn.resource_priority,
-            )
-        except kr8s.ServerError as exc:
-            _report_server_error("apply", exc)
-        except Exception as exc:
-            _log.error("apply failed\n%s", exc)
-            raise SystemExit(1) from exc
-
-        spec_dir = c.validation.openapi_spec
-        await schemagate.check_schemas(
-            await load_manifest_objects(manifest_path), lambda catalog: schemagate.load_spec(catalog, spec_dir)
-        )
-
-        _log.info("Your manifests are as valid as they can be against Kubernetes %s", c.kubernetes.package.version)
 
 
 class SchemaCheck(FencedCommand):

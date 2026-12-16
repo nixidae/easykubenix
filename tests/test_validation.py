@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, cast
 
+import pytest
 from anyio import Path as AnyioPath
 
-from ekn.validation import prepare_validation_objects
+from ekn.validation import ValidateError, load_manifest_objects, prepare_validation_objects
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -70,3 +71,10 @@ async def test_prepare_validation_objects_passes_through_objects_without_a_sops_
     objects = await prepare_validation_objects(str(manifest_path), novalidate_keys=set())
 
     assert objects == [_configmap("plain")]
+
+
+async def test_a_manifest_that_is_not_a_list_raises(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    await AnyioPath(manifest_path).write_text('"not a list"')
+    with pytest.raises(ValidateError, match="did not produce a list"):
+        await load_manifest_objects(str(manifest_path))
