@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
 import anyio
 import anyio.to_thread
-import httpx
 import kr8s.asyncio
 import pygit2
 import rich.traceback
@@ -23,8 +22,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from ekn import (
     cachepush,
+    check,
     cluster,
-    clusterfence,
     fastcache,
     kubeapply,
     kubeclient,
@@ -54,7 +53,6 @@ from ekn.eval import (
     evaluate_flake,
     evaluate_flake_ekn,
     evaluate_gitops_manifests,
-    evaluate_schemacheck_config,
     evaluate_tofu_units,
     evaluate_validation_config,
     evaluate_validation_file,
@@ -85,8 +83,6 @@ from ekn.nixyaml import from_go_like_yaml_stream, from_yaml11_stream, from_yaml_
 from ekn.packageplaceholders import evaluation_mode as package_placeholder_evaluation
 from ekn.program import program
 from ekn.render import RenderOptions, render, yaml_stream
-from ekn.schemacheck import Catalog, GroupVersionKind
-from ekn.schemasource import load_yannh
 from ekn.tofu import (
     TofuError,
     file_groups as tofu_file_groups,
@@ -98,7 +94,6 @@ from ekn.validation import load_manifest_objects, prepare_validation_objects, va
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
 
-    from ekn.eval import SchemaCheckConfig
 
 _log = structlog.get_logger()
 
@@ -634,48 +629,11 @@ class SchemaCheck(FencedCommand):
 
     async def run(self) -> None:
         try:
-            cfg = await evaluate_schemacheck_config(self.instance, live=not self.offline)
+            await check.schemas(
+                self.instance, offline=self.offline, unidentified_cluster=self.i_dont_know_which_cluster_this_is
+            )
         except NixError as exc:
             _report_nix_error(exc)
-        objects = await load_manifest_objects(cfg.manifest_json_file)
-
-        async def load(catalog: Catalog) -> None:
-            if self.offline:
-                await schemagate.load_spec(catalog, cfg.openapi_spec)
-            elif cfg.environment is not None:
-                await self._load_live(catalog, objects, cfg, cfg.environment)
-
-        await schemagate.check_schemas(objects, load)
-
-    async def _load_live(
-        self,
-        catalog: Catalog,
-        objects: list[dict[str, Any]],
-        cfg: SchemaCheckConfig,
-        environment: str,
-    ) -> None:
-        declared, kubernetes_version = cfg.cluster_uid, cfg.kubernetes_version
-        try:
-            api = await kubeclient.api()
-            uid = await clusterfence.require(
-                api, declared, environment=environment, override=self.i_dont_know_which_cluster_this_is
-            )
-            await schemagate.load_server(catalog, api, uid or declared or "unidentified")
-        except (httpx.TransportError, OSError, ValueError) as exc:
-            # A cluster that cannot be reached is the case yannh exists for.
-            # One that answers with the wrong uid raised ClusterFenceError, which is none of these.
-            _log.warning("cannot reach the cluster; using yannh/kubernetes-json-schema", error=str(exc))
-            found = await load_yannh(
-                catalog,
-                {GroupVersionKind.of(obj) for obj in objects},
-                kubernetes_version,
-                declared or "unidentified",
-            )
-            _log.info("read yannh's schemas", kinds=found, kubernetes=kubernetes_version)
-            # After yannh, which outranks it: the pinned spec fills only what
-            # yannh lacks -- CustomResourceDefinition itself, and the ObjectMeta
-            # a custom resource's metadata is checked against.
-            await schemagate.load_spec(catalog, cfg.openapi_spec)
 
 
 class SchemaCheckManifest(Command):
