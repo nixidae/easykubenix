@@ -4,7 +4,7 @@ import contextlib
 import json
 import sys
 from pathlib import Path as _Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
 import anyio
 import anyio.to_thread
@@ -31,6 +31,7 @@ from ekn import (
     schemagate,
     seeds,
     storecheck,
+    tofu,
     tracing,
     worktree,
 )
@@ -88,20 +89,16 @@ from ekn.schemacheck import Catalog, GroupVersionKind
 from ekn.schemasource import load_yannh
 from ekn.tofu import (
     TofuError,
-    dependents as tofu_dependents,
     file_groups as tofu_file_groups,
     kubeconfig_from_output as tofu_kubeconfig,
-    orphaned_state as tofu_orphaned_state,
-    output as tofu_output,
-    run_chain,
 )
 from ekn.tofuschema import build_schema as build_tofu_schema
 from ekn.validation import load_manifest_objects, prepare_validation_objects, validate
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import AsyncIterator, Callable, Sequence
 
-    from ekn.eval import SchemaCheckConfig, TofuUnit
+    from ekn.eval import SchemaCheckConfig
 
 _log = structlog.get_logger()
 
@@ -1135,68 +1132,25 @@ class _TofuCommand(AttrCommand):
         help="Do not check each unit's config.tf.json against its tofu.jsonSchema before running tofu.",
     )
 
-    #: What `tofu` is asked to do, and the flags that go with it. A subclass
-    #: sets this and nothing else.
-    tofu_args: ClassVar[tuple[str, ...]] = ()
-
-    async def _units(self) -> list[TofuUnit]:
+    @contextlib.asynccontextmanager
+    async def _reporting(self) -> AsyncIterator[None]:
+        """Turn an evaluation failure into the exit every `ekn tofu` subcommand gives."""
         try:
-            units = await evaluate_tofu_units(self.instance, self.target)
-            await self._warn_orphans()
+            yield
         except NixError as exc:
             _report_nix_error(exc)
         except ValidationError as exc:
             _report_validation_error("tofu units", exc)
-        except ValueError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
-        if not self.skip_schema_check:
-            # Every unit before the first `tofu init`: a backend such as
-            # `kubernetes` needs its cluster to answer before init succeeds,
-            # and this needs nothing.
-            await schemagate.check_tofu_units(units)
-        return units
-
-    async def _warn_orphans(self) -> None:
-        """Say when state exists for a unit the evaluation no longer declares.
-
-        A `tf` unit deleted from the Nix configuration leaves its real
-        infrastructure running with nothing able to name it -- see
-        `tofu.orphaned_state`. Every `ekn tofu` run is a cheap place to notice.
-        """
-        every = await evaluate_tofu_units(self.instance)
-        scan = await tofu_orphaned_state(every)
-        if scan.orphans:
-            _log.warning(
-                f"state exists for {', '.join(scan.orphans)}, which no tf unit declares any more.\n"
-                "Deleting a unit does not destroy what it built. Restore the unit, "
-                "`ekn tofu destroy --target <name>`, then delete it."
-            )
-        else:
-            # Said on a clean run too, and that is the point. Silence here
-            # would read as "no orphaned state", which is more than this can
-            # know: it never sees a remote backend. Naming what was checked
-            # puts the limit where somebody would otherwise infer coverage.
-            _log.info(
-                f"checked {scan.checked} local working "
-                f"{'directory' if scan.checked == 1 else 'directories'}, none orphaned "
-                "(remote backends not inspected)"
-            )
-
-    async def run(self) -> None:
-        units = await self._units()
-        try:
-            await run_chain(units, type(self).tofu_args)
-        except TofuError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
 
 
 class TofuPlan(_TofuCommand):
     """Show what `ekn tofu apply` would change, and change nothing."""
 
     cli_name = "plan"
-    tofu_args = ("plan",)
+
+    async def run(self) -> None:
+        async with self._reporting():
+            await tofu.plan(self.instance, self.target, skip_schema_check=self.skip_schema_check)
 
 
 class TofuApply(_TofuCommand):
@@ -1219,13 +1173,10 @@ class TofuApply(_TofuCommand):
     )
 
     async def run(self) -> None:
-        units = await self._units()
-        args = ["apply", *(["-auto-approve"] if self.auto_approve else [])]
-        try:
-            await run_chain(units, args)
-        except TofuError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
+        async with self._reporting():
+            await tofu.apply(
+                self.instance, self.target, auto_approve=self.auto_approve, skip_schema_check=self.skip_schema_check
+            )
 
 
 class TofuDestroy(_TofuCommand):
@@ -1254,37 +1205,8 @@ class TofuDestroy(_TofuCommand):
     )
 
     async def run(self) -> None:
-        # Every unit, not this one's chain: the question here is who depends on
-        # the named unit, and that cannot be answered from its own closure.
-        try:
-            every = await evaluate_tofu_units(self.instance)
-        except NixError as exc:
-            _report_nix_error(exc)
-        except ValidationError as exc:
-            _report_validation_error("tofu units", exc)
-
-        named = next((unit for unit in every if unit.name == self.target), None)
-        if named is None:
-            known = ", ".join(sorted(unit.name for unit in every)) or "none"
-            _log.error(f'no deployment unit named "{self.target}" with class "tf". Declared: {known}')
-            raise SystemExit(1)
-
-        blocking = tofu_dependents(every, self.target)
-        if blocking:
-            verb = "depends" if len(blocking) == 1 else "depend"
-            _log.error(
-                f"{', '.join(blocking)} {verb} on {self.target}; destroy {'that' if len(blocking) == 1 else 'those'} first.\n"
-                "This command never cascades -- destroying a dependency from here would take out "
-                "whatever still needs it, which is why it refuses instead of deciding for you."
-            )
-            raise SystemExit(1)
-
-        args = ["destroy", *(["-auto-approve"] if self.auto_approve else [])]
-        try:
-            await run_chain([named], args)
-        except TofuError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
+        async with self._reporting():
+            await tofu.destroy(self.instance, self.target, auto_approve=self.auto_approve)
 
 
 class TofuOutput(_TofuCommand):
@@ -1316,12 +1238,10 @@ class TofuOutput(_TofuCommand):
     name: str = pos(help="Which of the unit's OpenTofu outputs to print.")
 
     async def run(self) -> None:
-        units = await self._units()
-        try:
-            value = await tofu_output(units[-1], self.name)
-        except TofuError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
+        async with self._reporting():
+            value = await tofu.unit_output(
+                self.instance, self.target, self.name, skip_schema_check=self.skip_schema_check
+            )
         # Verbatim, with no trailing newline added: `tofu output -raw` adds
         # none, and a caller redirecting into a file wants the bytes the
         # output holds rather than the bytes plus one.

@@ -8,6 +8,7 @@ import structlog.testing
 from anyio import Path
 from huggorm.errors import NixError
 
+from ekn import tofu
 from ekn._cli import Command
 from ekn.cli import KubeApply, Tofu, TofuApply, TofuOutput, parse
 from ekn.errors import EknError
@@ -641,3 +642,36 @@ class TestKubeApplyTofuUnits:
     async def test_without_the_check_it_reads_none(self, tmp_path: pathlib.Path) -> None:
         cfg = await evaluate_kubeapply_config(Instance(self._instance(tmp_path, "day2")), [])
         assert cfg.shipped_tofu_units == []
+
+
+class TestDestroyRefuses:
+    """`ekn.tofu.destroy` raises, and runs no `tofu`, for a target it must not destroy."""
+
+    def _patch(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Path:
+        calls = tmp_path / "calls"
+        monkeypatch.setenv("TOFU_LOG", str(calls))
+        recorder = _fake_tofu(tmp_path, "tofu", _RECORDER)
+        infra = _unit(tmp_path, "infra", recorder, {})
+        day2 = _unit(tmp_path, "day2", recorder, {}).model_copy(update={"dependencies": ["infra"]})
+
+        async def evaluate(*_args: object, **_kwargs: object) -> list[TofuUnit]:
+            return [infra, day2]
+
+        monkeypatch.setattr(tofu, "evaluate_tofu_units", evaluate)
+        return calls
+
+    async def test_an_unknown_unit(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = self._patch(tmp_path, monkeypatch)
+        with pytest.raises(TofuError, match=r'no deployment unit named "nope".*Declared: day2, infra'):
+            await tofu.destroy(Instance(file="."), "nope")
+        assert not calls.exists()
+
+    async def test_a_unit_another_depends_on(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = self._patch(tmp_path, monkeypatch)
+        with pytest.raises(TofuError, match="day2 depends on infra; destroy that first"):
+            await tofu.destroy(Instance(file="."), "infra")
+        assert not calls.exists()
+
+    def test_a_refusal_is_an_ekn_error(self) -> None:
+        """So `ekn` exits through `EknError.exit`, and an importer catches one type."""
+        assert issubclass(TofuError, EknError)

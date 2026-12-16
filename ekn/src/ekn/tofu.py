@@ -43,10 +43,14 @@ import anyio.to_thread
 import structlog
 from anyio import Path
 
+from ekn import schemagate
+from ekn.errors import EknError
+from ekn.eval import evaluate_tofu_units
+
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
 
-    from ekn.eval import TofuUnit
+    from ekn.eval import Instance, TofuUnit
 
 _log = structlog.get_logger()
 
@@ -59,8 +63,8 @@ WORK_ROOT = ".ekn/tofu"
 INITIALISED_WITH = ".ekn-tofu"
 
 
-class TofuError(RuntimeError):
-    """A `tofu` invocation exited non-zero."""
+class TofuError(EknError):
+    """A `tofu` invocation exited non-zero, or a unit cannot be run as asked."""
 
 
 def _child_env() -> dict[str, str]:
@@ -402,18 +406,110 @@ def file_groups(units: dict[str, TofuUnit]) -> list[tuple[str, str]]:
     return list(files.items())
 
 
+async def warn_orphans(instance: Instance) -> OrphanScan:
+    """Log state that exists for a unit *instance* no longer declares, and return the scan.
+
+    A `tf` unit deleted from the Nix configuration leaves its real
+    infrastructure running with nothing able to name it -- see
+    `orphaned_state`. Every run is a cheap place to notice.
+    """
+    scan = await orphaned_state(await evaluate_tofu_units(instance))
+    if scan.orphans:
+        _log.warning(
+            f"state exists for {', '.join(scan.orphans)}, which no tf unit declares any more.\n"
+            "Deleting a unit does not destroy what it built. Restore the unit, "
+            "`ekn tofu destroy --target <name>`, then delete it."
+        )
+    else:
+        # Said on a clean run too: silence would read as "no orphaned state",
+        # which is more than this can know -- it never sees a remote backend.
+        _log.info(
+            f"checked {scan.checked} local working "
+            f"{'directory' if scan.checked == 1 else 'directories'}, none orphaned "
+            "(remote backends not inspected)"
+        )
+    return scan
+
+
+async def chain(instance: Instance, target: str, *, skip_schema_check: bool = False) -> list[TofuUnit]:
+    """*target* and the `tf` units it depends on, deepest first, each checked against its `tofu.jsonSchema`.
+
+    Every unit is checked before the first `tofu init`: a backend such as
+    `kubernetes` needs its cluster to answer before init succeeds, and the
+    check needs nothing.
+    """
+    try:
+        units = await evaluate_tofu_units(instance, target)
+    except ValueError as exc:
+        raise TofuError(str(exc)) from exc
+    await warn_orphans(instance)
+    if not skip_schema_check:
+        await schemagate.check_tofu_units(units)
+    return units
+
+
+async def plan(instance: Instance, target: str, *, skip_schema_check: bool = False) -> None:
+    """`tofu plan` over *target*'s chain. Changes nothing."""
+    await run_chain(await chain(instance, target, skip_schema_check=skip_schema_check), ("plan",))
+
+
+async def apply(
+    instance: Instance, target: str, *, auto_approve: bool = False, skip_schema_check: bool = False
+) -> None:
+    """`tofu apply` over *target*'s chain, dependencies first. A failure stops the chain."""
+    args = ["apply", *(["-auto-approve"] if auto_approve else [])]
+    await run_chain(await chain(instance, target, skip_schema_check=skip_schema_check), args)
+
+
+async def destroy(instance: Instance, target: str, *, auto_approve: bool = False) -> None:
+    """`tofu destroy` of *target* alone, never its dependencies.
+
+    Raises `TofuError` when another unit depends on *target*: destroying a
+    dependency would take out whatever still needs it, so this refuses
+    rather than cascade.
+    """
+    # Every unit, not this one's chain: the question is who depends on it.
+    every = await evaluate_tofu_units(instance)
+    named = next((unit for unit in every if unit.name == target), None)
+    if named is None:
+        known = ", ".join(sorted(unit.name for unit in every)) or "none"
+        raise TofuError(f'no deployment unit named "{target}" with class "tf". Declared: {known}')
+    blocking = dependents(every, target)
+    if blocking:
+        verb = "depends" if len(blocking) == 1 else "depend"
+        msg = (
+            f"{', '.join(blocking)} {verb} on {target}; destroy {'that' if len(blocking) == 1 else 'those'} first.\n"
+            "This command never cascades -- destroying a dependency from here would take out "
+            "whatever still needs it, which is why it refuses instead of deciding for you."
+        )
+        raise TofuError(msg)
+    await run_chain([named], ["destroy", *(["-auto-approve"] if auto_approve else [])])
+
+
+async def unit_output(instance: Instance, target: str, name: str, *, skip_schema_check: bool = False) -> str:
+    """*target*'s OpenTofu output *name*, raw. Sensitive outputs too: naming one is the consent."""
+    units = await chain(instance, target, skip_schema_check=skip_schema_check)
+    return await output(units[-1], name)
+
+
 __all__ = [
     "COMMITTED_FILES",
     "WORK_ROOT",
     "OrphanScan",
     "TofuError",
+    "apply",
+    "chain",
     "config_json",
     "dependents",
+    "destroy",
     "file_groups",
     "kubeconfig_from_output",
     "orphaned_state",
     "output",
+    "plan",
     "prepare",
     "run_chain",
     "state_location",
+    "unit_output",
+    "warn_orphans",
 ]
