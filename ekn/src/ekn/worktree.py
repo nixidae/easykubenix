@@ -23,8 +23,10 @@ import anyio
 import pygit2
 from pygit2.enums import FileStatus
 
+from ekn.errors import EknError
 
-class UntrackedFilesError(RuntimeError):
+
+class UntrackedFilesError(EknError):
     """Files a gitTracked source would leave out, for a command that delivers it."""
 
 

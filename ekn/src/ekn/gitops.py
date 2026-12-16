@@ -9,6 +9,7 @@ import structlog
 import yaml
 
 from ekn import seeds
+from ekn.errors import EknError
 from ekn.manifestyaml import dump_manifest
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 _log = structlog.get_logger()
 
 
-class GitOpsTargetError(ValueError):
+class GitOpsTargetError(EknError, ValueError):
     """Raised when Nix-produced GitOps routing data is invalid."""
 
 

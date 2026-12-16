@@ -33,6 +33,8 @@ import structlog
 from kappy.apply import ObjectKey, build_object
 from kappy.converge import object_key
 
+from ekn.errors import EknError
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
@@ -79,7 +81,7 @@ class SeedAction(NamedTuple):
         return f"{self.namespace}/{self.kind}/{self.name}"
 
 
-class MissingVariablesError(Exception):
+class MissingVariablesError(EknError):
     """Seeded objects are absent from the cluster and their variables unset.
 
     Raised before anything is applied, and listing every missing variable at
@@ -158,7 +160,7 @@ def references(obj: Manifest) -> list[SeedReference]:
     return list(_walk(obj, ()))
 
 
-class UnwrappedReferenceError(Exception):
+class UnwrappedReferenceError(EknError):
     """Secrets hold an `ekn.envSeed` reference outside `ekn.envSeeded`.
 
     ekn finds a seeded object by its annotations, so it would apply such a

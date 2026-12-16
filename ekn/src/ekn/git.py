@@ -14,6 +14,7 @@ import pygit2
 from anyio import Path as AsyncPath
 from pygit2.enums import FileMode
 
+from ekn.errors import EknError
 from ekn.gitops import is_crd_file, without_crd_references
 from ekn.nixyaml import from_yaml_stream
 from ekn.packageplaceholders import declared_hash_paths, normalize_manifest_yaml, warn_unwrapped_packages
@@ -217,7 +218,7 @@ def diff_manifests(
     return result or None
 
 
-class ConcurrentDeployError(RuntimeError):
+class ConcurrentDeployError(EknError):
     """Raised when a branch's tip moved between prepare and finalize."""
 
 

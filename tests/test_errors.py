@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
+import inspect
+import pkgutil
+
 import pytest
 
+import ekn
 from ekn import cli, worktree
 from ekn.errors import EknError
 
@@ -33,3 +38,20 @@ async def test_the_cli_turns_it_into_an_exit(
 
     assert caught.value.code == expected
     assert caught.value.__cause__ is error
+
+
+def test_every_public_error_of_the_library_is_an_ekn_error() -> None:
+    """A program that imports ekn catches one type. A private class is control flow, not a failure."""
+    stray = []
+    for info in pkgutil.iter_modules(ekn.__path__):
+        module = importlib.import_module(f"ekn.{info.name}")
+        for name, value in vars(module).items():
+            if (
+                inspect.isclass(value)
+                and issubclass(value, BaseException)
+                and value.__module__ == module.__name__
+                and not name.startswith("_")
+                and not issubclass(value, EknError)
+            ):
+                stray.append(f"{module.__name__}.{name}")
+    assert stray == []

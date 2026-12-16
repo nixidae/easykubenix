@@ -14,6 +14,8 @@ import structlog
 import yaml
 from kappy.apply import apply_one, build_object
 
+from ekn.errors import EknError
+
 if TYPE_CHECKING:
     from huggorm.jsonprimop import JsonValue
     from kappy.apply import Manifest
@@ -38,15 +40,15 @@ def _secret_manifest(name: str, namespace: str, *, string_data: dict[str, JsonVa
     return manifest
 
 
-class SopsDecryptError(RuntimeError):
+class SopsDecryptError(EknError):
     pass
 
 
-class AgeKeygenError(RuntimeError):
+class AgeKeygenError(EknError):
     pass
 
 
-class SopsUpdateKeysError(RuntimeError):
+class SopsUpdateKeysError(EknError):
     pass
 
 

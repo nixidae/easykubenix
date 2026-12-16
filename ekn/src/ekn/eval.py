@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from ekn import nix, storeplaceholders, tracing
 from ekn.engine import FIELD_MANAGER, UNIT_LABEL
+from ekn.errors import EknError
 from ekn.gitops import load_raw_manifest
 from ekn.storecheck import STORE_DIR, store_paths_in_text
 from ekn.tofuschema import shipped_units
@@ -1660,7 +1661,7 @@ async def _closure_size(source: ClosureReader, paths: list[str]) -> tuple[int, i
     return len(closure), nar_bytes
 
 
-class UnrealisedPathsError(RuntimeError):
+class UnrealisedPathsError(EknError):
     """The push was refused because this machine does not hold every path."""
 
 

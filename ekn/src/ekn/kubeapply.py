@@ -229,7 +229,7 @@ async def hold_the_engine(
     return await stack.enter_async_context(_engine_paused(workloads, api=api))
 
 
-class EngineNotResumedError(RuntimeError):
+class EngineNotResumedError(EknError):
     """The apply finished and the engine is still scaled to zero.
 
     Its own type because it must not read as an apply failure: the apply may

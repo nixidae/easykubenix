@@ -81,6 +81,8 @@ import structlog
 from huggorm import AsyncSession, AsyncStore, PublicKey, StorePath, TrustedFlag
 from huggorm.errors import InvalidPath, NixError
 
+from ekn.errors import EknError
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
     from typing import Any
@@ -107,7 +109,7 @@ slowest answers queued to 260 ms (nixidae/nixidae#1755)."""
 _PIPE_CHUNKS = 16
 
 
-class StorePathsUnavailableError(RuntimeError):
+class StorePathsUnavailableError(EknError):
     """The apply was refused because its store paths are not all fetchable."""
 
 
@@ -414,7 +416,7 @@ async def resend_unsigned(unsigned: Mapping[str, str]) -> None:
                     _log.warning("the path did not go again", path=f"{STORE_DIR}/{name}", error=str(exc))
 
 
-class NoSubstitutersError(RuntimeError):
+class NoSubstitutersError(EknError):
     """No substituter was named, so the check would pass everything."""
 
 

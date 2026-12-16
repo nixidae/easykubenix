@@ -62,6 +62,7 @@ from kappy.converge import object_key
 from kr8s.asyncio.objects import Namespace
 
 from . import livestate
+from .errors import EknError
 from .livestate import canonical_json, desired_hash
 
 if TYPE_CHECKING:
@@ -372,7 +373,7 @@ def _read(path: Path) -> dict[str, dict[str, Entry]]:
     return read
 
 
-class ClusterIdUnreadableError(RuntimeError):
+class ClusterIdUnreadableError(EknError):
     """The `kube-system` Namespace could not be read, or carried no uid."""
 
 
