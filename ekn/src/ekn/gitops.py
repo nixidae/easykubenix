@@ -263,7 +263,7 @@ def file_groups(result: GitOpsManifestsResult, *, skip_crds: bool = False) -> li
     # An empty set is not an error here any more. A `tf`-only instance routes
     # no Kubernetes object at all and still has something to commit, so the
     # "nothing to commit" check belongs where both sources are known -- see
-    # `_resolve_gitops` in cli.py.
+    # `release.gitops_files`.
     routed = resolved_targets(gitops_targets)
 
     files: dict[str, str] = {}

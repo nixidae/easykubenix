@@ -7,6 +7,7 @@ import pytest
 
 from ekn.cli import Rollback
 from ekn.git import commit_manifests, finalize_branches, prepare_deploy_and_source_commits
+from ekn.release import ReleaseError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -23,9 +24,9 @@ async def test_rollback_reports_clean_error_for_an_unresolvable_to_ref(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`--to bogus-ref` must produce a clean `SystemExit(1)`, not an uncaught
-    `KeyError` -- `pygit2.Repository.revparse_single` (called by
-    `rollback_branches`) raises `KeyError`, not `ValueError`/`TypeError`,
+    """`--to bogus-ref` must produce a clean `ReleaseError`, which `ekn` turns
+    into exit 1, not an uncaught `KeyError` -- `pygit2.Repository.revparse_single`
+    (called by `rollback_branches`) raises `KeyError`, not `ValueError`/`TypeError`,
     for a revision spec it can't resolve.
     """
     _init_repo(tmp_path)
@@ -45,9 +46,8 @@ async def test_rollback_reports_clean_error_for_an_unresolvable_to_ref(
         verify=False,
     )
 
-    with pytest.raises(SystemExit) as exc_info:
+    with pytest.raises(ReleaseError, match="rollback failed"):
         await rollback.run()
-    assert exc_info.value.code == 1
 
 
 async def test_rollback_to_a_real_commit_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from ekn import cachepush, cli, schemagate
+from ekn import cachepush, cli, release, schemagate, tofu, validation
 from ekn.eval import CacheConfigResult, DeployEvaluation, GitOpsManifestsResult, ValidationResult
 
 CACHE = CacheConfigResult(cache_to=["ssh-ng://cache"], cache_paths=["/nix/store/" + "a" * 32 + "-source"])
@@ -61,20 +61,23 @@ async def test_a_deploy_reads_one_evaluation(monkeypatch: pytest.MonkeyPatch, ve
     async def finalize(*_args: Any, **_kwargs: Any) -> None:
         raise StopError
 
-    monkeypatch.setattr(cli, "evaluate_deploy_config", evaluate)
-    for name in (
-        "evaluate_gitops_manifests",
-        "evaluate_validation_file",
-        "evaluate_cache_config",
-        "evaluate_tofu_units",
+    monkeypatch.setattr(release, "evaluate_deploy_config", evaluate)
+    for module, name in (
+        (release, "evaluate_gitops_manifests"),
+        (validation, "evaluate_validation_file"),
+        (validation, "evaluate_validation_config"),
+        (cli, "evaluate_cache_config"),
+        (tofu, "evaluate_tofu_units"),
     ):
-        monkeypatch.setattr(cli, name, evaluate_again)
-    monkeypatch.setattr(cli, "_gitops_files", lambda _result: ("deploy", None, [("a.yaml", "{}")], []))
-    monkeypatch.setattr(cli, "validate", validate)
+        monkeypatch.setattr(module, name, evaluate_again)
+    monkeypatch.setattr(
+        release, "gitops_files", lambda _result: release.GitOpsFiles("deploy", None, [("a.yaml", "{}")], [])
+    )
+    monkeypatch.setattr(release, "validate", validate)
     monkeypatch.setattr(schemagate, "check_tofu_units", check)
     monkeypatch.setattr(cachepush, "push_cache_config", push)
-    monkeypatch.setattr(cli, "_assert_committed_fetchable", fetchable)
-    monkeypatch.setattr(cli, "_finalize_commit", finalize)
+    monkeypatch.setattr(release, "assert_committed_fetchable", fetchable)
+    monkeypatch.setattr(release, "finalize", finalize)
 
     with pytest.raises(StopError):
         await cli.Deploy(file=".", no_verify=not verify, cache_push=cache_push).run()

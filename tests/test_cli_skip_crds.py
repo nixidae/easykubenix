@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from ekn import cli, cluster, render, schemagate
+from ekn import cli, cluster, release, render, schemagate
 from ekn._cli import build_parser
 from ekn.eval import KubeApplyConfigResult
 
@@ -68,9 +68,9 @@ async def test_diff_passes_skip_flag_to_render_and_comparison(
 ) -> None:
     flags: list[object] = []
 
-    async def resolve(*_args: object, **kwargs: object) -> tuple[str, None, list[tuple[str, str]], list[str]]:
+    async def resolve(*_args: object, **kwargs: object) -> release.GitOpsFiles:
         flags.append(kwargs["skip_crds"])
-        return "deploy", None, [], []
+        return release.GitOpsFiles("deploy", None, [], [])
 
     def diff(*_args: object, **kwargs: object) -> str:
         flags.append(kwargs["skip_crds"])
@@ -79,8 +79,8 @@ async def test_diff_passes_skip_flag_to_render_and_comparison(
     async def status(*_args: object) -> None:
         pass
 
-    monkeypatch.setattr(cli, "_resolve_gitops", resolve)
-    monkeypatch.setattr(cli, "diff_manifests", diff)
+    monkeypatch.setattr(release, "resolve", resolve)
+    monkeypatch.setattr(release, "diff_manifests", diff)
     monkeypatch.setattr(cli, "try_jj_status", status)
     command = object.__new__(cli.Diff)
     command.file = None

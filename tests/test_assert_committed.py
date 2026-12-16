@@ -19,7 +19,7 @@ from typing import Any, Protocol
 import pytest
 
 from ekn import storecheck
-from ekn.cli import _assert_committed_fetchable
+from ekn.release import ReleaseError, assert_committed_fetchable
 
 _FILES = [
     ("app/default/ConfigMap/c.yaml", "data:\n  env: /nix/store/" + "a" * 32 + "-nodeEnv\n"),
@@ -50,7 +50,7 @@ class InstallRecorder(Protocol):
 def recorder(monkeypatch: pytest.MonkeyPatch) -> InstallRecorder:
     def install(raises: Exception | None = None) -> _Recorder:
         rec = _Recorder(raises)
-        monkeypatch.setattr("ekn.cli.storecheck.assert_fetchable", rec)
+        monkeypatch.setattr("ekn.storecheck.assert_fetchable", rec)
         return rec
 
     return install
@@ -64,7 +64,7 @@ class TestWhatItAsksAbout:
         Kubernetes object at all."""
         rec = recorder()
 
-        await _assert_committed_fetchable(_FILES, ["https://nixkube.cachix.org"])
+        await assert_committed_fetchable(_FILES, ["https://nixkube.cachix.org"])
 
         assert len(rec.calls) == 1
         roots, substituters = rec.calls[0]
@@ -76,7 +76,7 @@ class TestWhatItAsksAbout:
         tf_path = "/nix/store/" + "b" * 32 + "-provider"
         files = [("infra/config.tf.json", f'{{"x": "{tf_path}"}}\n')]
 
-        await _assert_committed_fetchable(files, ["https://cache.example"])
+        await assert_committed_fetchable(files, ["https://cache.example"])
 
         assert rec.calls[0][0] == {tf_path.removeprefix("/nix/store/")}
 
@@ -88,7 +88,7 @@ class TestWhenItDoesNothing:
         it."""
         rec = recorder()
 
-        await _assert_committed_fetchable(_FILES, [])
+        await assert_committed_fetchable(_FILES, [])
 
         assert rec.calls == []
 
@@ -99,7 +99,7 @@ class TestWhenItDoesNothing:
         guard for the wrong reason."""
         rec = recorder()
 
-        await _assert_committed_fetchable(
+        await assert_committed_fetchable(
             [("app/default/ConfigMap/c.yaml", "data:\n  key: value\n")],
             ["https://nixkube.cachix.org"],
         )
@@ -114,8 +114,8 @@ class TestWhenTheAnswerIsNo:
         that caused it."""
         recorder(storecheck.StorePathsUnavailableError("nothing can serve /nix/store/...-nodeEnv"))
 
-        with pytest.raises(SystemExit) as exc:
-            await _assert_committed_fetchable(_FILES, ["https://nixkube.cachix.org"])
+        with pytest.raises(ReleaseError) as exc:
+            await assert_committed_fetchable(_FILES, ["https://nixkube.cachix.org"])
 
         assert "nodeEnv" in str(exc.value)
 
@@ -125,5 +125,5 @@ class TestWhenTheAnswerIsNo:
         a reason to move the branch."""
         recorder(storecheck.NoSubstitutersError("no substituter was named"))
 
-        with pytest.raises(SystemExit):
-            await _assert_committed_fetchable(_FILES, ["https://nixkube.cachix.org"])
+        with pytest.raises(ReleaseError):
+            await assert_committed_fetchable(_FILES, ["https://nixkube.cachix.org"])

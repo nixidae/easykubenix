@@ -121,7 +121,8 @@ def test_a_failed_git_push_is_not_success(tmp_path: pathlib.Path) -> None:
     was said to fail with `rc=128` and still exit 0.
 
     It does not, and this pins that. The remote cannot be resolved, so
-    `git push` exits 128 and `_git_push` turns it into `SystemExit(1)`.
+    `git push` exits 128, `release.git_push` raises `ReleaseError`, and `ekn`
+    exits 1.
     The commit has already happened by then, which is the shape that makes
     a wrong exit code dangerous: the branch moved locally, nothing reached
     the remote, and a caller reading only the status would believe the

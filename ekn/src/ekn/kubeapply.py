@@ -85,7 +85,7 @@ async def run_pre_apply(
         }
         _log.info(f"running ekn.preApplyCommand: {command}")
         with timed_stage("kubeapply: preApplyCommand"):
-            # The hook's own output goes to this terminal; see `_git_push`.
+            # The hook's own output goes to this terminal; see `release.git_push`.
             completed = await anyio.run_process(
                 [command, str(manifest)],
                 stdout=None,

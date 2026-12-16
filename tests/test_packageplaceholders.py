@@ -9,7 +9,7 @@ import pygit2
 import pytest
 from json_at import at, mapping_at, text_at
 
-from ekn import cli, packageplaceholders, render, worktree
+from ekn import cli, packageplaceholders, release, render, worktree
 from ekn._cli import build_parser
 from ekn.git import commit_manifests, diff_manifests
 from ekn.gitops import flatten_manifests
@@ -94,10 +94,10 @@ async def test_render_flag_controls_evaluation(monkeypatch: pytest.MonkeyPatch, 
 async def test_diff_flag_controls_evaluation_and_comparison(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
     monkeypatch.setenv(VARIABLE, "inherited")
 
-    async def resolve(*_args: object, **kwargs: object) -> tuple[str, None, list[tuple[str, str]], list[str]]:
+    async def resolve(*_args: object, **kwargs: object) -> release.GitOpsFiles:
         assert os.environ.get(VARIABLE) == ("1" if enabled else None)
         assert kwargs["skip_crds"] is True
-        return "deploy", None, [], []
+        return release.GitOpsFiles("deploy", None, [], [])
 
     def diff(*_args: object, **kwargs: object) -> None:
         assert kwargs == {"skip_crds": True, "package_placeholders": enabled}
@@ -105,8 +105,8 @@ async def test_diff_flag_controls_evaluation_and_comparison(monkeypatch: pytest.
     async def status(*_args: object) -> None:
         pass
 
-    monkeypatch.setattr(cli, "_resolve_gitops", resolve)
-    monkeypatch.setattr(cli, "diff_manifests", diff)
+    monkeypatch.setattr(release, "resolve", resolve)
+    monkeypatch.setattr(release, "diff_manifests", diff)
     monkeypatch.setattr(cli, "try_jj_status", status)
     await cli.Diff(file=".", skip_crds=True, package_placeholders=enabled).run()
     assert os.environ[VARIABLE] == "inherited"

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 import anyio
 import anyio.to_thread
 import kr8s.asyncio
-import pygit2
 import rich.traceback
 import structlog
 from anyio import Path
@@ -27,6 +26,7 @@ from ekn import (
     fastcache,
     kubeapply,
     kubeclient,
+    release,
     schemagate,
     seeds,
     storecheck,
@@ -44,12 +44,9 @@ from ekn.engine import (
 from ekn.errors import EknError
 from ekn.eval import (
     CacheConfigResult,
-    DeployEvaluation,
-    GitOpsManifestsResult,
     Instance,
     evaluate,
     evaluate_cache_config,
-    evaluate_deploy_config,
     evaluate_gitops_manifests,
     evaluate_tofu_units,
     evaluate_with_fod_update,
@@ -60,19 +57,10 @@ from ekn.eval import (
     verbose_session,
 )
 from ekn.git import (
-    ConcurrentDeployError,
-    PreparedCommits,
-    commit_manifests,
-    diff_manifests,
-    finalize_branches,
-    prepare_deploy_and_source_commits,
-    rollback_branches,
     try_jj_status,
 )
 from ekn.gitops import (
-    GitOpsTargetError,
     branches as gitops_branches,
-    file_groups as gitops_file_groups,
     flatten_manifests,
 )
 from ekn.nixyaml import from_go_like_yaml_stream, from_yaml11_stream, from_yaml_stream, to_yaml
@@ -81,11 +69,10 @@ from ekn.program import program
 from ekn.render import RenderOptions, render, yaml_stream
 from ekn.tofu import (
     TofuError,
-    file_groups as tofu_file_groups,
     kubeconfig_from_output as tofu_kubeconfig,
 )
 from ekn.tofuschema import build_schema as build_tofu_schema
-from ekn.validation import load_manifest_objects, prepare_validation_objects, validate, validate_instance
+from ekn.validation import load_manifest_objects, prepare_validation_objects, validate_instance
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
@@ -138,21 +125,6 @@ async def _evaluate(
         return await evaluate(_instance(file, flake, attr))
     except NixError as exc:
         _report_nix_error(exc)
-
-
-async def _evaluate_gitops(
-    file: _Path | None,
-    flake: str | None,
-    attr: str | None,
-) -> GitOpsManifestsResult:
-    """Like `_evaluate`, but only forces kubernetes.deploymentUnits -- the
-    only field Diff/Commit/Deploy read via `gitops.file_groups`."""
-    try:
-        return await evaluate_gitops_manifests(_instance(file, flake, attr))
-    except NixError as exc:
-        _report_nix_error(exc)
-    except ValidationError as exc:
-        _report_validation_error("GitOps config", exc)
 
 
 class NixCommand(Command):
@@ -293,17 +265,10 @@ class Diff(AttrCommand):
 
     async def run(self) -> None:
         # `ekn diff` moves no ref, so it does not assert fetchability.
-        with package_placeholder_evaluation(enabled=self.package_placeholders):
-            deploy_branch, _source_branch, files, _assert_cached = await _resolve_gitops(
-                self.file, self.flake, self.attr, skip_crds=self.skip_crds
+        async with _reporting_gitops():
+            diff_output = await release.diff(
+                self.instance, skip_crds=self.skip_crds, package_placeholders=self.package_placeholders
             )
-        try:
-            diff_output = diff_manifests(
-                ".", deploy_branch, files, skip_crds=self.skip_crds, package_placeholders=self.package_placeholders
-            )
-        except Exception as exc:
-            _log.error("diff failed: %s", exc)
-            raise SystemExit(1) from exc
         if diff_output is not None:
             sys.stdout.write(diff_output)
         else:
@@ -311,140 +276,15 @@ class Diff(AttrCommand):
         await try_jj_status(".")
 
 
-async def _resolve_gitops(
-    file: _Path | None,
-    flake: str | None,
-    attr: str | None,
-    *,
-    skip_crds: bool = False,
-) -> tuple[str, str | None, list[tuple[str, str]], list[str]]:
-    """Evaluate GitOps manifests and return `(deploy_branch, source_branch,
-    files, assert_cached)` -- one branch pair per easykubenix instance, see
-    `gitops.branches`.
-
-    `assert_cached` rides along rather than being evaluated again: the
-    substituters have to come from the render being deployed, and this is
-    the function that already has it. See `_assert_committed_fetchable`.
-    """
-    return _gitops_files(await _evaluate_gitops(file, flake, attr), skip_crds=skip_crds)
-
-
-def _gitops_files(
-    result: GitOpsManifestsResult, *, skip_crds: bool = False
-) -> tuple[str, str | None, list[tuple[str, str]], list[str]]:
-    """`_resolve_gitops`'s answer from an evaluation already made."""
+@contextlib.asynccontextmanager
+async def _reporting_gitops(context: str = "GitOps config") -> AsyncIterator[None]:
+    """Turn an evaluation failure into the exit every GitOps command gives."""
     try:
-        files = gitops_file_groups(result, skip_crds=skip_crds)
-        # Each `tf` unit's `config.tf.json`, beside the manifests and on the
-        # same branch. Committed so the infrastructure change is reviewable as
-        # a diff, the same way the rendered objects are.
-        files += tofu_file_groups(result.config.git_ops.tofu_units)
-    except (GitOpsTargetError, TofuError, TypeError) as exc:
-        _log.error("GitOps routing failed: %s", exc)
-        raise SystemExit(1) from exc
-    if not files:
-        # Checked here rather than inside either renderer: a `tf`-only
-        # instance routes no Kubernetes object and still has something to
-        # commit, so neither half can answer this on its own.
-        _log.error("nothing to commit: no routed Kubernetes objects and no tf units")
-        raise SystemExit(1)
-    deploy_branch, source_branch = gitops_branches(result)
-    return deploy_branch, source_branch, files, result.config.ekn.assert_cached
-
-
-async def _assert_committed_fetchable(files: list[tuple[str, str]], substituters: list[str]) -> None:
-    """Refuse to move a branch naming a store path no node can fetch.
-
-    **The render being deployed, not the one CI built.** CI proves its own
-    render is fetchable; nothing proved this one was, and the two differ the
-    moment a pin moves. Reached by hand on nixlab2 one minute before a
-    deploy that would have taken pynixd down. Issue #19.
-
-    Over the committed text, so it asks about exactly what a GitOps engine
-    will read from the branch -- including a `tf` unit's rendered
-    configuration, and excluding a seeded object `ekn commit` withholds.
-
-    The substituters come from the render (`ekn.assertCached`), never from
-    this machine: a workstation holding the path in its own store would pass
-    a check the cluster still fails. Empty is off, which is right for an
-    instance with no CSI-backed store.
-    """
-    if not substituters:
-        return
-    paths: set[str] = set()
-    for _path, content in files:
-        paths |= storecheck.store_paths_in_text(content)
-    if not paths:
-        return
-    with timed_stage("commit: assert every committed store path is fetchable"):
-        try:
-            await storecheck.assert_fetchable(paths, substituters=substituters)
-        except (storecheck.StorePathsUnavailableError, storecheck.NoSubstitutersError) as exc:
-            raise SystemExit(str(exc)) from exc
-
-
-def _default_commit_message(attr: str | None) -> str:
-    try:
-        repo = pygit2.Repository(".")
-        head_sha = str(repo.head.target)[:7]
-    except Exception:
-        head_sha = "unknown"
-    return f"ekn: render manifests from {attr or 'root'} @ {head_sha}"
-
-
-async def _finalize_commit(  # noqa: PLR0913 -- tracked complexity/arg-count debt, see TODO.md
-    deploy_branch: str,
-    source_branch: str | None,
-    files: list[tuple[str, str]],
-    message: str,
-    prepared: PreparedCommits | None,
-    *,
-    push: bool,
-    remote: str,
-) -> None:
-    """Write the rendered manifests to `deploy_branch` (and, if
-    `source_branch` is set, the paired source snapshot too), then push if
-    requested.
-
-    If `prepared` is given (built earlier via
-    `prepare_deploy_and_source_commits`, e.g. before `Deploy` runs Validate),
-    only the finalize (ref-move) step happens here. Otherwise prepare and
-    finalize happen back-to-back -- `Commit` invoked directly has no
-    intervening verification step to prepare ahead of.
-    """
-    if source_branch is None:
-        try:
-            commit_id = commit_manifests(".", deploy_branch, files, message)
-        except Exception as exc:
-            _log.error("commit failed: %s", exc)
-            raise SystemExit(1) from exc
-        _log.info("committed to %s @ %s", deploy_branch, commit_id)
-    else:
-        try:
-            if prepared is None:
-                prepared = prepare_deploy_and_source_commits(
-                    ".",
-                    deploy_branch,
-                    source_branch,
-                    files,
-                    message,
-                )
-            finalize_branches(".", deploy_branch, source_branch, prepared)
-        except ConcurrentDeployError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
-        except Exception as exc:
-            _log.error("commit failed: %s", exc)
-            raise SystemExit(1) from exc
-        _log.info(
-            "committed to %s @ %s (source %s @ %s)",
-            deploy_branch,
-            prepared.deploy_oid,
-            source_branch,
-            prepared.source_oid,
-        )
-    if push:
-        await _git_push(remote, deploy_branch, source_branch)
+        yield
+    except NixError as exc:
+        _report_nix_error(exc)
+    except ValidationError as exc:
+        _report_validation_error(context, exc)
 
 
 class CachePushCommand(AttrCommand):
@@ -506,38 +346,9 @@ class Commit(AttrCommand):
     remote: str = opt("origin", help="Remote to push GitOps branch(es) to (with --push).")
 
     async def run(self) -> None:
-        deploy_branch, source_branch, files, assert_cached = await _resolve_gitops(self.file, self.flake, self.attr)
-        message = self.message or _default_commit_message(self.attr)
-        await _assert_committed_fetchable(files, assert_cached)
-        await _finalize_commit(
-            deploy_branch,
-            source_branch,
-            files,
-            message,
-            None,
-            push=self.push,
-            remote=self.remote,
-        )
+        async with _reporting_gitops():
+            await release.commit(self.instance, message=self.message, push=self.push, remote=self.remote)
         await try_jj_status(".")
-
-
-async def _git_push(remote: str, deploy_branch: str, source_branch: str | None) -> None:
-    branches = [deploy_branch] if source_branch is None else [deploy_branch, source_branch]
-    _log.info(f"pushing {', '.join(branches)} to {remote}")
-    # --atomic (a no-op with a single ref) keeps deploy_branch/source_branch
-    # from ever updating independently on the remote when both are pushed.
-    # `stdout=None, stderr=None`: git's progress belongs on this terminal, and
-    # `anyio.run_process` pipes both unless told otherwise.
-    completed = await anyio.run_process(
-        ["git", "push", "--atomic", remote, *branches],
-        stdout=None,
-        stderr=None,
-        check=False,
-    )
-    rc = completed.returncode
-    if rc != 0:
-        _log.error(f"git push --atomic {remote} {' '.join(branches)} failed (rc={rc})")
-        raise SystemExit(1)
 
 
 async def _push_cache(  # noqa: PLR0913 -- tracked complexity/arg-count debt, see TODO.md
@@ -703,59 +514,18 @@ class Deploy(CachePushCommand, Commit):
         "happen, for visibility into what's taking long during Validate/cache-push/Commit.",
     )
 
-    async def _evaluate(self) -> DeployEvaluation:
-        """Everything this deploy reads, from one evaluation (#1130)."""
-        try:
-            return await evaluate_deploy_config(
-                _instance(self.file, self.flake, self.attr), validate=not self.no_verify, cache=self.cache_push
-            )
-        except NixError as exc:
-            _report_nix_error(exc)
-        except ValidationError as exc:
-            _report_validation_error("deploy config", exc)
-
     async def run(self) -> None:
+        options = release.DeployOptions(
+            verify=not self.no_verify,
+            cache_push=self.cache_push,
+            cache_allow_failure=self.cache_allow_failure,
+            message=self.message,
+            push=self.push,
+            remote=self.remote,
+        )
         with verbose_session(self.verbosity, print_build_logs=self.print_build_logs):
-            evaluation = await self._evaluate()
-            deploy_branch, source_branch, files, assert_cached = _gitops_files(evaluation.gitops)
-            message = self.message or _default_commit_message(self.attr)
-
-            # Prepared *before* Validate/cache-push run (not just before the
-            # git push) -- pygit2 only ever builds loose objects here, no
-            # ref is moved until `_finalize_commit`'s `finalize_branches`
-            # call below, so a failed Validate/cache-push leaves no trace.
-            prepared: PreparedCommits | None = None
-            if source_branch is not None:
-                with timed_stage("deploy: prepare commits"):
-                    prepared = prepare_deploy_and_source_commits(
-                        ".",
-                        deploy_branch,
-                        source_branch,
-                        files,
-                        message,
-                    )
-
-            if evaluation.validation is not None:
-                with timed_stage("deploy: validate (total)"):
-                    await validate(evaluation.validation)
-            if evaluation.tofu_units is not None:
-                with timed_stage("deploy: tofu schema check"):
-                    await schemagate.check_tofu_units(evaluation.tofu_units)
-            await self.push_cache(evaluation.cache)
-            # After the push, so a path this run just published counts, and
-            # before the branch moves, because an engine may sync the instant
-            # it does.
-            await _assert_committed_fetchable(files, assert_cached)
-            with timed_stage("deploy: commit (total, incl. git push)"):
-                await _finalize_commit(
-                    deploy_branch,
-                    source_branch,
-                    files,
-                    message,
-                    prepared,
-                    push=self.push,
-                    remote=self.remote,
-                )
+            async with _reporting_gitops("deploy config"):
+                await release.deploy(self.instance, options)
         await try_jj_status(".")
 
 
@@ -804,7 +574,8 @@ class Rollback(AttrCommand):
                 raise SystemExit(1)
             deploy_branch, source_branch = self.deploy_branch, self.source_branch
         elif has_nix_entrypoint:
-            result = await _evaluate_gitops(self.file, self.flake, self.attr)
+            async with _reporting_gitops():
+                result = await evaluate_gitops_manifests(self.instance)
             deploy_branch, source_branch = gitops_branches(result)
         else:
             _log.error("specify --deploy-branch, or --file/--flake to read branches from Nix")
@@ -814,33 +585,15 @@ class Rollback(AttrCommand):
             _log.error("--verify requires --file/--flake")
             raise SystemExit(1)
 
-        try:
-            prepared = rollback_branches(
-                ".",
-                deploy_branch,
-                source_branch,
-                steps_back=self.steps_back,
-                to=self.to,
-            )
-        except (ValueError, TypeError, KeyError) as exc:
-            # pygit2.Repository.revparse_single (called by rollback_branches
-            # for --to) raises KeyError, not ValueError/TypeError, for a
-            # revision spec it can't resolve.
-            _log.error("rollback failed: %s", exc)
-            raise SystemExit(1) from exc
-
-        if self.verify:
-            await validate_instance(self.instance)
-
-        try:
-            finalize_branches(".", deploy_branch, source_branch, prepared)
-        except ConcurrentDeployError as exc:
-            _log.error(str(exc))
-            raise SystemExit(1) from exc
-        _log.info("rolled back %s @ %s", deploy_branch, prepared.deploy_oid)
-
-        if self.push:
-            await _git_push(self.remote, deploy_branch, source_branch)
+        await release.rollback(
+            deploy_branch=deploy_branch,
+            source_branch=source_branch,
+            steps_back=self.steps_back,
+            to=self.to,
+            push=self.push,
+            remote=self.remote,
+            verify=self.instance if self.verify else None,
+        )
         await try_jj_status(".")
 
 

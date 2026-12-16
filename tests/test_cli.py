@@ -12,7 +12,7 @@ import pytest
 from json_at import at, list_at, text_at
 from kappy.apply import ObjectKey
 
-from ekn import enginepause, fastcache, kubeapply, livestate
+from ekn import enginepause, fastcache, kubeapply, livestate, release
 from ekn.cli import (
     ClusterDiff,
     Deploy,
@@ -283,10 +283,10 @@ class TestYamlJsonConversion:
 def _stub_deploy(monkeypatch: pytest.MonkeyPatch, *, no_verify: bool) -> tuple[Deploy, list[str]]:
     """Build a Deploy with every step it orchestrates replaced by a recorder.
 
-    Deploy.run evaluates once (`evaluate_deploy_config`, #1130), reads the
-    GitOps branches/files from that, and then finalizes
-    the commit through `_finalize_commit` -- it does not delegate to
-    `Commit.run` -- so both of those are stubbed too. `sourceBranch` is None
+    `release.deploy` evaluates once (`evaluate_deploy_config`, #1130), reads
+    the GitOps branches/files from that, and then finalizes the commit
+    through `release.finalize` -- it does not delegate to `release.commit`
+    -- so both of those are stubbed too. `sourceBranch` is None
     here, which is what keeps `prepare_deploy_and_source_commits` (and thus
     any real git repository) out of the picture.
     """
@@ -309,8 +309,8 @@ def _stub_deploy(monkeypatch: pytest.MonkeyPatch, *, no_verify: bool) -> tuple[D
     async def check_tofu_units(_: object) -> None:
         calls.append("tofu_schema")
 
-    def gitops_files(*_args: object) -> tuple[str, None, list[tuple[str, str]], list[str]]:
-        return "deploy", None, [("default/ConfigMap/my-config.yaml", "kind: ConfigMap\n")], []
+    def gitops_files(*_args: object) -> release.GitOpsFiles:
+        return release.GitOpsFiles("deploy", None, [("default/ConfigMap/my-config.yaml", "kind: ConfigMap\n")], [])
 
     async def assert_fetchable(*_args: object, **_kwargs: object) -> None:
         calls.append("assert_fetchable")
@@ -321,13 +321,13 @@ def _stub_deploy(monkeypatch: pytest.MonkeyPatch, *, no_verify: bool) -> tuple[D
     async def jj_status(*_args: object) -> None:
         return None
 
-    monkeypatch.setattr("ekn.cli.evaluate_deploy_config", evaluate)
-    monkeypatch.setattr("ekn.cli.validate", verify)
+    monkeypatch.setattr(release, "evaluate_deploy_config", evaluate)
+    monkeypatch.setattr(release, "validate", verify)
     monkeypatch.setattr("ekn.schemagate.check_tofu_units", check_tofu_units)
     monkeypatch.setattr("ekn.cachepush.push_cache_config", push_cache)
-    monkeypatch.setattr("ekn.cli._gitops_files", gitops_files)
-    monkeypatch.setattr("ekn.cli._assert_committed_fetchable", assert_fetchable)
-    monkeypatch.setattr("ekn.cli._finalize_commit", finalize_commit)
+    monkeypatch.setattr(release, "gitops_files", gitops_files)
+    monkeypatch.setattr(release, "assert_committed_fetchable", assert_fetchable)
+    monkeypatch.setattr(release, "finalize", finalize_commit)
     monkeypatch.setattr("ekn.cli.try_jj_status", jj_status)
 
     deploy = object.__new__(Deploy)
