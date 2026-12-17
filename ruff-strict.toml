@@ -33,8 +33,8 @@ ignore = [
 runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 
 [lint.per-file-ignores]
-# `PLR0913` is selected for `ekn/`, whose `# noqa: PLR0913` directives are
-# shared with nanopynix and must stay meaningful. Test fixtures are the case
+# `PLR0913` is selected for `ekn/`, whose `# noqa: PLR0913` directives must
+# stay meaningful. Test fixtures are the case
 # the rule is not for: a fake API object or a chart-building helper takes the
 # arguments the thing it stands in for takes, and splitting one to satisfy an
 # argument count makes the test harder to read, not the code better.

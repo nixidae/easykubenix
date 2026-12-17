@@ -8,7 +8,7 @@
     config.allowUnfree = true;
     overlays = [ (import ./nix/shared/nix-master.nix sources.nix-master) ];
   },
-  # The nanopynix lane `ekn` evaluates with: a key of
+  # The pynix lane `ekn` evaluates with: a key of
   # `pynix.lanes`, such as `determinate` for Determinate Nix.
   nixLane ? "latest",
   modules ? [ ./demo ],
@@ -25,10 +25,10 @@ let
   pkgs = pkgs';
   inherit (pkgs) lib;
 
-  # Hand nanopynix the same sources, rather than letting it ask for an
+  # Hand pynix the same sources, rather than letting it ask for an
   # umbrella of its own. From a working copy in the umbrella it would find
   # the right one; from a store path it would find none and fetch the
-  # published one, and the nanopynix built here would not be the one the
+  # published one, and the pynix built here would not be the one the
   # umbrella wired.
   pynix = import sources.pynix { inherit pkgs sources; };
   lane = pynix.lanes.${nixLane};
@@ -44,13 +44,13 @@ let
   # change, and owning both makes that one commit rather than two
   # repositories and a pin bump between them.
   #
-  # `pythonSetWith` and not `pythonSet.overrideScope`. nanopynix builds no
-  # `ekn` of its own any more, so `kr8s` -- which nothing else declares -- is
+  # `pythonSetWith` and not `pythonSet.overrideScope`. pynix builds no
+  # `ekn` of its own, so `kr8s` -- which nothing else declares -- is
   # not in its closure, and an overlay cannot put it there: a set lifts its
   # nixpkgs packages once, from the roots it was seeded with, and the lifting
   # machinery is private to nixvenv's python-set.nix. Passing `./ekn` as
   # a project root is what gets ekn's own dependencies resolved alongside
-  # nanopynix' -- `overrideScope` here fails with `attribute 'kr8s' missing`.
+  # pynix's -- `overrideScope` here fails with `attribute 'kr8s' missing`.
   #
   # kappy, the apply engine `ekn` imports, joins the set the same way, through
   # its `lib`.
@@ -66,7 +66,7 @@ let
           ekn = pySelf.callPackage (ps.mkProject {
             projectRoot = ./ekn;
             inherit (lane.pythonSet) python;
-            # No `+nix<version>` local version segment, unlike nanopynix' own
+            # No `+nix<version>` local version segment, unlike pynix's own
             # projects. Each lane's `ekn` is a separate application, and no
             # environment installs two of them, so the segment would tell apart
             # nothing.
@@ -121,9 +121,8 @@ let
     # The environment the test suite and the dev shell run in: one venv holding
     # `ekn`'s whole dependency closure and its own `test` extra.
     #
-    # This used to be nanopynix' exported `pynixDevEnv`, which worked only for
-    # as long as nanopynix declared `ekn` itself -- that is where `kr8s` came
-    # from. It no longer does, so this repository assembles the environment for
+    # Not pynix's exported `pynixDevEnv`: pynix does not declare `ekn`, so that
+    # environment has no `kr8s`. This repository assembles the environment for
     # its own project, which is where that belongs.
     #
     # `ekn` is a built install here, not an editable one, and that is not a
@@ -200,7 +199,7 @@ let
   # carries its own `modules` -- see `ekn.lib.mkInstance` in `moduleArgs`.
   #
   # Everything costly is already bound in this `let` and is captured by
-  # closure rather than recomputed: the extended `pkgs`, the `nanopynix`
+  # closure rather than recomputed: the extended `pkgs`, the `pynix`
   # import, `eknCli`, the `ekn` helper set. What a nested instance does cost
   # is one more option merge; nothing in it is forced until something reads
   # its `kubernetes.generated`, and `apiResources/v1.33.json` is imported by
@@ -392,8 +391,8 @@ let
         inherit importYaml importHelm;
         # The write direction, same dispatch (primop path + `ekn
         # _jsonToYAML` derivation fallback). Drop-in for
-        # `builtins.toYAML`, which is a nanopynix primop and therefore
-        # absent under stock Nix -- a consumer calling it directly
+        # `builtins.toYAML`, which is a primop `ekn` registers
+        # (ekn/src/ekn/nixyaml.py) and therefore absent under stock Nix -- a consumer calling it directly
         # cannot be evaluated by plain `nix eval` at all, it dies with
         # `attribute 'toYAML' missing`. See serialiseYaml.nix.
         toYAML = import ./easykubenix/lib/serialiseYaml.nix {
@@ -474,8 +473,8 @@ let
         adios
         eval
         ;
-      # This repository's own build of the CLI, from `ekn/`. nanopynix builds no
-      # `ekn` at all any more -- see `eknPythonSet` above.
+      # This repository's own build of the CLI, from `ekn/`. pynix builds no
+      # `ekn` at all -- see `eknPythonSet` above.
       ekn = eknCli;
       inherit eknDevEnv nixvenv lanes;
     };

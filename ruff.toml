@@ -1,6 +1,6 @@
 extend = "nix/shared/ruff-anyio.toml"
 
 [lint.isort]
-# `ekn` alone. `nanopynix` is an ordinary declared dependency
-# (ekn/pyproject.toml), so it sorts with the third-party imports.
+# `ekn` alone. `huggorm` and `libpynix` are ordinary declared dependencies
+# (ekn/pyproject.toml), so they sort with the third-party imports.
 known-first-party = ["ekn"]

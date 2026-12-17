@@ -111,14 +111,14 @@
           ekn split-manifest "$jsonPath" "$out"
         '';
 
-    # `builtins.toYAML` is nanopynix's in-process primop -- only bound when
-    # evaluation is running under ekn's worker (not plain `nix build`/`nix
-    # eval`), hence the existence check rather than a hard dependency. When
+    # `builtins.toYAML` is an in-process primop that `ekn` registers
+    # (ekn/src/ekn/nixyaml.py) -- only bound when `ekn` evaluates (not plain
+    # `nix build`/`nix eval`), hence the existence check rather than a hard dependency. When
     # present it renders at eval time with no derivation/IFD at all, so
     # prefer it outright over the derivation-fallback path below.
     #
     # Fallback: `_jsonToYAML` is a CLI subcommand of `ekn`, reusing
-    # nanopynix's `to_yaml` so this stays byte-for-byte consistent with the
+    # `ekn.nixyaml.to_yaml` so this stays byte-for-byte consistent with the
     # in-process `toYAML` primop path -- no more `yq` (whose old heredoc-based
     # invocation broke on manifest content containing a bare "EOF" line,
     # since an unquoted heredoc delimiter also gets scanned for inside

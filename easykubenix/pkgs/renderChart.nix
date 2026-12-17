@@ -47,7 +47,7 @@ let
   # pays for it once per set of inputs (chart/values/name/namespace) -- Nix
   # caches the build in the store like any other derivation. This replaced a
   # `builtins.renderHelm` primop call: that primop round-trips every single
-  # eval through nanopynix's Python worker AND a separate gRPC hop to a Go
+  # eval through a Python worker AND a separate gRPC hop to a Go
   # subprocess (which itself execs `helm template` and JSON-marshals the
   # result back across that boundary), none of which Nix caches between
   # evaluations. Benchmarking showed even a tiny chart (~4 objects) cost ~2s

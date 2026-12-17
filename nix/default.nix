@@ -10,8 +10,8 @@
 let
   inherit (pkgs) lib;
 
-  # `ekn`'s source lives in ../ekn, but its dependency closure comes from
-  # nanopynix' exported development environment. See shell.nix.
+  # `ekn`'s source lives in ../ekn, and its dependency closure comes from
+  # `eknDevEnv` in ../eval.nix. See shell.nix.
   pynix = import sources.pynix { inherit pkgs sources; };
 
   root = import ../eval.nix { inherit pkgs sources; };
@@ -32,8 +32,8 @@ let
   # #62, fixed by `mkApp`'s `caBundle` wrapper). This derivation is that
   # sandbox, so the crash cannot come back unseen.
   #
-  # The gate belongs here and not in nanopynix, even though the wrapper it
-  # guards is nanopynix': every call site that runs `ekn` without certificates
+  # The gate belongs here and not in nixvenv, even though the wrapper it
+  # guards is nixvenv's `mkApp`: every call site that runs `ekn` without certificates
   # is in this repository. A test under ../tests could not stand in for it,
   # because the `ekn` on the dev shell's PATH is the venv's own console script,
   # not the wrapped application.
@@ -59,14 +59,14 @@ let
 
   # **The two YAML readers in this repository, side by side.**
   #
-  # `ekn _yamlToJson --yaml-version golike` is nanopynix's port of go-yaml's
+  # `ekn _yamlToJson --yaml-version golike` is `ekn.nixyaml`'s port of go-yaml's
   # own resolver into PyYAML. `ekn-yaml2json` is go-yaml itself. Nothing else
   # in either project compares them, and the scalars below are the ones that
   # can differ: each separates YAML 1.1 from YAML 1.2, and each appears in a
   # chart this repository renders.
   #
   # This gate found two that did differ, and nanopynix #306 and #307 corrected
-  # the Python for both. It needs the nanopynix that carries those fixes.
+  # the Python for both.
   #
   # Building the package runs the Go unit tests. This gate is the
   # cross-implementation half.

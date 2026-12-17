@@ -433,7 +433,7 @@ in
         never pushed need different fixes.
 
         Any store URI works -- `https`, `ssh-ng`, `s3`, `file` -- because
-        the query goes through nanopynix rather than a scheme-specific
+        the query goes through huggorm rather than a scheme-specific
         fetcher. See issue #37.
 
         **The default answers "did the push arrive", and that is a weaker

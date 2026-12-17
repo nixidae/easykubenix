@@ -1,11 +1,11 @@
 # Serialise a JSON-ish Nix value to YAML text.
 #
-# Prefers nanopynix's `toYAML` primop (registered per-Session via the same
-# mechanism as the yaml primops, present only when evaluated through `ekn`'s
-# worker) to serialise in-process. Falls back to shelling out to ekn's own
-# hidden `_jsonToYAML` CLI subcommand (plain `nix build`/`nix eval`, no
-# nanopynix primops registered) -- which reuses nanopynix's `to_yaml`, the
-# exact same code the primop calls, just out-of-process, so both paths are
+# Prefers the `toYAML` primop to serialise in-process. `ekn` registers it with
+# the other YAML primops (`register_yaml_primops` in ekn/src/ekn/nixyaml.py),
+# so it is present only when `ekn` evaluates. Falls back to shelling out to
+# ekn's own hidden `_jsonToYAML` CLI subcommand (plain `nix build`/`nix eval`,
+# no primops registered) -- which reuses `ekn.nixyaml.to_yaml`, the exact
+# same code the primop calls, just out-of-process, so both paths are
 # byte-for-byte identical.
 #
 # The write-direction mirror of lib/parseYamlStream.nix. Without it, any

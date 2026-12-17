@@ -7,10 +7,11 @@
 # not a YAML version: `defaultMode: 0644` is 420, which YAML 1.2 reads as 644,
 # and `value: 1e+06` is a number, which YAML 1.1 reads as a string.
 #
-# nanopynix's `fromYAML11Stream` primop described the same dialect in PyYAML.
-# It parsed in-process, which is faster, and it was wrong in six classes -- an
-# unquoted `1:30` came back as 90, an unquoted `n` as the string "n" where
-# Kubernetes reads false, and an unquoted date stopped the whole stream.
+# `ekn`'s deprecated `fromYAML11Stream` primop (ekn/src/ekn/nixyaml.py)
+# describes the same dialect in PyYAML. It parses in-process, which is
+# faster, and it is wrong in six classes -- an unquoted `1:30` comes back as
+# 90, an unquoted `n` as the string "n" where Kubernetes reads false, and an
+# unquoted date stops the whole stream.
 # tools/yaml2json/fuzz.py found them by generating YAML for both readers, and
 # nanopynix #307 carries the table. A parser that has to be described is a
 # parser that drifts from its description; this one is inherited.
