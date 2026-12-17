@@ -1,6 +1,6 @@
 # easykubenix
 
-[![Documentation](https://img.shields.io/badge/docs-nixidae.github.io-blue)](https://nixidae.github.io/easykubenix/)
+[![Documentation](https://img.shields.io/badge/docs-nixidae.org-blue)](https://nixidae.org/easykubenix/)
 
 Note that a lot of this text is AI slop(because i write like a toddler), don't
 judge the book by it's cover though!
@@ -32,7 +32,7 @@ is `kubernetes`, followed by the resource `kind`, then the resource name.
 
 `lib.easykubenix` evaluates such modules, and `packages.ekn` renders,
 checks and applies the result. The
-[getting-started page](https://nixidae.github.io/easykubenix/getting-started.html)
+[getting-started page](https://nixidae.org/easykubenix/getting-started.html)
 shows each step.
 
 #### Quirks:
@@ -545,7 +545,7 @@ options still work, and `kluctl.discriminator`/`kluctl.resourcePriority` have
 moved to `ekn.environment`/`ekn.resourcePriority` with warnings pointing at the
 new paths.
 
-[Documentation](https://nixidae.github.io/easykubenix/)
+[Documentation](https://nixidae.org/easykubenix/)
 
 ---
 
