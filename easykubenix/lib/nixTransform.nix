@@ -29,9 +29,9 @@
 {
   lib,
   pkgs,
-  # The nixpkgs the sandboxed evaluator reads, as `nix/fetch.nix` returns it.
+  # The nixpkgs the sandboxed evaluator reads, as `nix/sources.nix` returns it.
   #
-  # **A string naming a store path, not a path value.** `fetch.nix` returns a
+  # **A string naming a store path, not a path value.** `sources.nix` returns a
   # string for a locked source and a path value for a working-copy override.
   # Interpolating a path value *imports* it: measured 6.3s and a second copy
   # of nixpkgs in the store, 334 MB under a new hash, on every evaluation.
