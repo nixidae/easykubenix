@@ -31,7 +31,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, object]]
     async def api(**_kwargs: object) -> object:
         return object()
 
-    async def apply_and_prune(objects: list[object], **kwargs: object) -> None:
+    async def apply_and_prune(_objects: list[object], **kwargs: object) -> None:
         seen.append(("apply_and_prune", kwargs))
 
     async def prune_generation(_api: object, **kwargs: object) -> None:
