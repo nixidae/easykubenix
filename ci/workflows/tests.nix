@@ -1,7 +1,8 @@
 # The test workflow, as a value. nixidae renders it to
 # `.github/workflows/easykubenix-tests.yml`, with easykubenix as the working
 # directory of every step. Tests run only in nixidae; easykubenix's own
-# repository runs `.github/workflows/pages.yml`. nixidae/nixidae#4.
+# repository runs no workflow. nixidae/nixidae#4. nixidae's own Pages
+# workflow serves the docs at https://nixidae.org/easykubenix/.
 {
   name = "tests";
 
