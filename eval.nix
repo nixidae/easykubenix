@@ -9,7 +9,7 @@
     overlays = [ (import ./nix/shared/nix-master.nix sources.nix-master) ];
   },
   # The nanopynix lane `ekn` evaluates with: a key of
-  # `nanopynix.lanes`, such as `determinate` for Determinate Nix.
+  # `pynix.lanes`, such as `determinate` for Determinate Nix.
   nixLane ? "latest",
   modules ? [ ./demo ],
   specialArgs ? { },
@@ -30,8 +30,8 @@ let
   # the right one; from a store path it would find none and fetch the
   # published one, and the nanopynix built here would not be the one the
   # umbrella wired.
-  nanopynix = import sources.pynix { inherit pkgs sources; };
-  lane = nanopynix.lanes.${nixLane};
+  pynix = import sources.pynix { inherit pkgs sources; };
+  lane = pynix.lanes.${nixLane};
   inherit ((import sources.adios)) adios;
   template = definition: adios definition { };
   inherit ((import sources.nixvenv { inherit pkgs sources; }).lib) nixvenv ps mkApp;
@@ -143,10 +143,10 @@ let
     };
   };
 
-  # `ekn` for each lane of `nanopynix.lanes`, which are huggorm's lanes plus
+  # `ekn` for each lane of `pynix.lanes`, which are huggorm's lanes plus
   # `stable` and `latest` (nixidae/nixidae#1108). The modules below run the
   # `nixLane` one.
-  lanes = lib.mapAttrs (_: eknFor) nanopynix.lanes;
+  lanes = lib.mapAttrs (_: eknFor) pynix.lanes;
   eknPythonSet = lanes.${nixLane}.pythonSet;
   eknCli = lanes.${nixLane}.ekn;
   eknDevEnv = lanes.${nixLane}.devEnv;
