@@ -465,7 +465,7 @@ let
     # `.github/workflows/easykubenix-<name>.yml`.
     ciTestWorkflows.tests = import ./ci/workflows/tests.nix;
     passthru = {
-      inherit (lane) huggorm-bindings;
+      inherit (lane) huggorm-bindings huggorm-generated huggorm;
       inherit
         sources
         pkgs

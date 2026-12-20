@@ -1,10 +1,13 @@
 {
   callPackage,
   nixvenv,
-  optionsReference,
+  # The Nix file the option page evaluates. See ../default.nix.
+  optionsExpr,
+  # The packages that evaluate it.
+  packages,
 }:
 callPackage ./shared/sphinx-site.nix { inherit nixvenv; } {
   name = "easykubenix";
   root = ../.;
-  pages."options.md" = optionsReference;
+  inherit optionsExpr packages;
 }
