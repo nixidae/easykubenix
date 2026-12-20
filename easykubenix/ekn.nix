@@ -298,8 +298,10 @@ in
         from every resource annotated `nixkube/discard`. Measured on
         nixkube's own instance:
 
-          store paths named as text in manifest.json   4
-          paths in its closure                         1   (itself)
+        | Count | Paths |
+        | --- | --- |
+        | 4 | store paths named as text in `manifest.json` |
+        | 1 | paths in its closure (itself) |
 
         The four are the node and pynixd environments -- exactly the paths a
         node needs to boot.
@@ -508,8 +510,10 @@ in
         that.** The hook decides what it tolerates; `ekn` tells it what the
         deploy tolerates and lets the script logic deal with it:
 
-          EKN_CACHE_PUSH           1 unless `--no-cache-push`
-          EKN_CACHE_ALLOW_FAILURE  1 with `--cache-allow-failure`
+        | Variable | Value |
+        | --- | --- |
+        | `EKN_CACHE_PUSH` | `1` unless `--no-cache-push` |
+        | `EKN_CACHE_ALLOW_FAILURE` | `1` with `--cache-allow-failure` |
 
         Both are `1` or `0`, so `[ "$EKN_CACHE_ALLOW_FAILURE" = 1 ]` needs no
         case handling. A hook that wants to be advisory reads them and exits
@@ -519,7 +523,9 @@ in
         hook that has to seed a cache can read them out of it rather than
         being told them:
 
-          grep -o '/nix/store/[a-z0-9]\{32\}-[^"]*' "$1" | sort -u
+        ```sh
+        grep -o '/nix/store/[a-z0-9]\{32\}-[^"]*' "$1" | sort -u
+        ```
 
         `types.path`, and Nix string context is kept, so `ekn` builds the
         program before it runs it. `ekn` then executes that path directly.
