@@ -17,4 +17,3 @@ from sphinx_shared import (
 )
 
 project = "easykubenix"
-copyright = "2025, Carl Andersson"
