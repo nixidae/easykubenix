@@ -27,24 +27,12 @@ let
   demo = easykubenix { };
 
   # The options of an empty configuration, every module easykubenix declares,
-  # as a Nix file the docs build evaluates with huggorm
-  # (nix/shared/nixidae_options.py). Each input is a store path this
-  # evaluation already fetched, so the file evaluates with no network.
-  optionsExpr = pkgs.writeText "easykubenix-options.nix" ''
-    let
-      sources = builtins.fromJSON ${pkgs.lib.strings.escapeNixString (builtins.toJSON sources)};
-      easykubenix = import sources.easykubenix {
-        inherit sources;
-        system = "${system}";
-      };
-      lib = import "''${sources.nixpkgs}/lib";
-    in
-    {
-      root = sources.easykubenix;
-      repoPath = "easykubenix";
-      options = lib.optionAttrSetToDocList (easykubenix.lib.easykubenix { modules = [ ]; }).options;
-    }
-  '';
+  # for the options page. nix/shared/options-expr.nix.
+  optionsExpr = import ./nix/shared/options-expr.nix { inherit pkgs sources; } {
+    source = "easykubenix";
+    options = "(self.lib.easykubenix { modules = [ ]; }).options";
+    inherit system;
+  };
   outputs = import ./nix { inherit sources system pkgs; };
 in
 {
