@@ -27,8 +27,8 @@ let
   demo = easykubenix { };
 
   # The options of an empty configuration, every module easykubenix declares,
-  # for the options page. nix/shared/options-expr.nix.
-  optionsExpr = import ./nix/shared/options-expr.nix { inherit pkgs sources; } {
+  # for the options page.
+  optionsJson = import ./nix/shared/options-json.nix { inherit pkgs sources; } {
     source = "easykubenix";
     options = "(self.lib.easykubenix { modules = [ ]; }).options";
     inherit system;
@@ -50,13 +50,7 @@ in
   inherit (outputs) checks shell;
   docs.default = pkgs.python3Packages.callPackage ./nix/docs.nix {
     inherit (demo.passthru) nixvenv;
-    inherit optionsExpr;
-    # huggorm, which evaluates `optionsExpr`, from the lane `ekn` runs on.
-    packages = [
-      demo.passthru.huggorm-bindings
-      demo.passthru.huggorm-generated
-      demo.passthru.huggorm
-    ];
+    inherit optionsJson;
   };
   ciTestWorkflows.tests = import ./ci/workflows/tests.nix;
 
