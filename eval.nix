@@ -19,7 +19,10 @@
   debug ? null, # unused but kept for API compatibility
 }:
 let
-  pkgs' = pkgs.extend (import ./easykubenix/pkgs/default.nix);
+  pkgs' = pkgs.appendOverlays [
+    (import ./easykubenix/pkgs/default.nix)
+    (import ./easykubenix/pkgs/cel-python { src = sources.cel-python; })
+  ];
 in
 let
   pkgs = pkgs';
