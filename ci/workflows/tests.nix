@@ -49,6 +49,16 @@
           substituters = https://cache.nixos.org?priority=1 https://nixidae.cachix.org?priority=2 https://lillecarl.cachix.org?priority=3
         '';
       }
+      # Pushes what the job builds, for the readers of the getting-started page.
+      {
+        uses = "cachix/cachix-action@master";
+        "with" = {
+          authToken = "\${{ secrets.CACHIX_AUTH_TOKEN }}";
+          name = "nixidae";
+          extraPullNames = "lillecarl";
+          useDaemon = false;
+        };
+      }
       # A test builds in a chroot store as the runner's user, so Nix unshares
       # a user namespace for the sandbox, and Ubuntu's AppArmor restricts an
       # unprivileged one. Without this step that build failed with "builder
@@ -57,6 +67,10 @@
         name = "Allow an unprivileged user namespace";
         timeout-minutes = 5;
         run = "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; sudo sysctl -w kernel.unprivileged_userns_clone=1; unshare --user --map-root-user --mount --pid --fork --mount-proc true";
+      }
+      {
+        name = "Build ekn";
+        run = "nix build --file . packages.ekn --no-link --print-build-logs";
       }
       # No flake command anywhere in this job. `checks.nix` and `shell.nix` are
       # plain imports, so every gate here also runs from a checkout with no
