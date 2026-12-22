@@ -25,6 +25,10 @@ $ nix shell --file https://github.com/nixidae/easykubenix/archive/main.tar.gz pa
 $ ekn --file deployment.nix render
 ```
 
+The first `nix shell` compiles what `ekn` depends on, and that takes a while. The
+[binary cache](https://nixidae.org/repo/cache.html) has the largest part,
+huggorm. Your machine builds the rest.
+
 Check each object against the schemas of the pinned Kubernetes version. The
 check reaches no cluster and no network:
 
