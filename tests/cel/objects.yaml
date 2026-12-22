@@ -1,0 +1,613 @@
+# Custom resources with the rules of their CRD. tests/test_celoracle.py gives
+# each to Kubernetes' own validator (tools/celoracle) and to ekn's schema
+# check, and compares which rule fails, where, and with which message.
+#
+# `spec` is the schema and `value` is the value of the resource's `spec`.
+# A case with `root` has the schema of the whole resource, and `object`.
+# A string in `rules` is a rule with nothing else.
+
+- about: numbers have the type of the schema
+  spec:
+    type: object
+    properties:
+      int: {type: integer}
+      whole: {type: number}
+      half: {type: number}
+      flag: {type: boolean}
+      text: {type: string}
+  value: {int: 1, whole: 1, half: 1.5, flag: true, text: "1"}
+  rules:
+    - 1 < 1.5
+    - 1.5 < 1
+    - self.int < 1.5
+    - self.whole < self.half
+    - self.int < self.half
+    - self.half <= self.int
+    - self.whole == 1.0
+    - type(self.whole) == double
+    - type(self.int) == int
+    - type(self.int) == double
+    - string(self.whole) == '1'
+    - self.half + self.whole == 2.5
+    - self.int / 2 == 0
+    - self.whole / 2.0 == 0.5
+    - self.flag
+    - "!self.flag"
+    - int(self.text) == self.int
+    - self.int / 0 == 1
+    - self.whole / 0.0 > 1.0
+    - self.text > '0'
+    - self == self
+    - self != self
+
+- about: a string with a format has the type of the format
+  spec:
+    type: object
+    properties:
+      duration: {type: string, format: duration}
+      words: {type: string, format: duration}
+      date: {type: string, format: date}
+      time: {type: string, format: date-time}
+      local: {type: string, format: date-time}
+      bytes: {type: string, format: byte}
+      ip: {type: string, format: ipv4}
+      durations: {type: array, items: {type: string, format: duration}}
+  value:
+    duration: 1h30m
+    words: 2 days
+    date: "2026-02-03"
+    time: "2026-02-03T04:05:06.789+02:00"
+    local: "2026-02-03T04:05:06"
+    bytes: aGVsbG8=
+    ip: 10.0.0.1
+    durations: [1s, 1000ms]
+  rules:
+    - self.duration == duration('90m')
+    - self.duration > duration('2h')
+    - self.duration.getMinutes() == 90
+    - type(self.duration) == google.protobuf.Duration
+    - self.words == duration('48h')
+    - self.words.getHours() == 47
+    - self.date == timestamp('2026-02-03T00:00:00Z')
+    - self.date.getDayOfMonth() == 2
+    - self.date.getMonth() == 2
+    - self.time.getHours() == 2
+    - self.time.getHours() == 4
+    - string(self.time) == '2026-02-03T04:05:06.789+02:00'
+    - self.time < self.local
+    - self.local == timestamp('2026-02-03T04:05:06Z')
+    - self.bytes == b'hello'
+    - self.bytes.size() == 5
+    - self.bytes.size() == 8
+    - self.ip == '10.0.0.1'
+    - isIP(self.ip)
+    - self.durations[0] == self.durations[1]
+    - self.durations.sum() == duration('2s')
+    - self.durations.max() > duration('1s')
+
+- about: a value that is not in its format is an error where a rule reads it
+  spec:
+    type: object
+    properties:
+      duration: {type: string, format: duration}
+      date: {type: string, format: date}
+      time: {type: string, format: date-time}
+      bytes: {type: string, format: byte}
+      empty: {type: string, format: date-time}
+  value: {duration: soon, date: 2026-2-3, time: "2026-02-03 04:05", bytes: "a+b=", empty: ""}
+  rules:
+    - self.duration == duration('1h')
+    - self.duration == self.duration
+    - self.date == self.date
+    - self.time == self.time
+    - self.bytes == self.bytes
+    - self.empty.getFullYear() == 1970
+    - has(self.duration)
+    - self == self
+
+- about: int-or-string has the type of the value
+  spec:
+    type: object
+    properties:
+      port: {x-kubernetes-int-or-string: true}
+      name: {x-kubernetes-int-or-string: true}
+      percent: {x-kubernetes-int-or-string: true, anyOf: [{type: integer}, {type: string}]}
+  value: {port: 80, name: http, percent: 25%}
+  rules:
+    - self.port == 80
+    - type(self.port) == int
+    - type(self.name) == string
+    - self.name == 'http'
+    - self.port == '80'
+    - self.port == self.name
+    - self.port < 100
+    - self.name < 100
+    - self.port + 1 == 81
+    - self.name + 1 == 81
+    - "type(self.percent) == int ? self.percent < 5 : double(self.percent.replace('%', '')) < 50.0"
+    - self.port.matches('8.')
+
+- about: null
+  spec:
+    type: object
+    properties:
+      nullable: {type: string, nullable: true}
+      plain: {type: string}
+      filled: {type: string, default: x}
+      nullableFilled: {type: string, nullable: true, default: x}
+      list: {type: array, items: {type: string, nullable: true}}
+      map: {type: object, additionalProperties: {type: string, nullable: true}}
+      strict: {type: object, additionalProperties: {type: string}}
+      object: {type: object, nullable: true, properties: {a: {type: string}}, x-kubernetes-validations: [{rule: "has(self.a)"}]}
+  value:
+    nullable: null
+    plain: null
+    filled: null
+    nullableFilled: null
+    list: [null, a]
+    map: {a: null, b: c}
+    strict: {a: null, b: c}
+    object: null
+  rules:
+    - has(self.nullable)
+    - "!has(self.nullable)"
+    - dyn(self.nullable) == null
+    - has(self.plain)
+    - self.filled == 'x'
+    - has(self.nullableFilled)
+    - dyn(self.list[0]) == null
+    - dyn(self.list[1]) == null
+    - self.list.exists(x, dyn(x) == null)
+    - self.list.size() == 2
+    - dyn(self.map['a']) == null
+    - self.map.size() == 2
+    - "'a' in self.map"
+    - self.map.all(k, dyn(self.map[k]) != null)
+    - self.strict.size() == 1
+    - "'a' in self.strict"
+    - has(self.object)
+    - self.?nullable.hasValue()
+    - self.?map['a'].hasValue()
+
+- about: defaults
+  spec:
+    type: object
+    properties:
+      text: {type: string, default: x}
+      kept: {type: string, default: x}
+      number: {type: number, default: 1}
+      object: {type: object, default: {}, properties: {inner: {type: integer, default: 3}}}
+      absent: {type: object, properties: {inner: {type: integer, default: 3}}}
+      present: {type: object, properties: {inner: {type: integer, default: 3}}}
+      items: {type: array, items: {type: object, properties: {kind: {type: string, default: Service}, name: {type: string}}}}
+      map: {type: object, additionalProperties: {type: object, properties: {enabled: {type: boolean, default: true}}}}
+      list: {type: array, default: [1, 2], items: {type: integer}}
+  value:
+    kept: y
+    present: {}
+    items: [{name: a}, {name: b, kind: Pod}]
+    map: {a: {}, b: {enabled: false}}
+  rules:
+    - self.text == 'x'
+    - self.kept == 'x'
+    - self.number == 1.0
+    - self.object.inner == 3
+    - has(self.absent)
+    - self.present.inner == 3
+    - self.items.map(i, i.kind) == ['Service', 'Pod']
+    - self.items.all(i, i.kind == 'Service')
+    - self.map.a.enabled
+    - self.map.b.enabled
+    - self.list == [1, 2]
+
+- about: a list has the equality and the sum of its type
+  spec:
+    type: object
+    properties:
+      atomic: {type: array, items: {type: integer}}
+      set: {type: array, x-kubernetes-list-type: set, items: {type: integer}}
+      other: {type: array, x-kubernetes-list-type: set, items: {type: integer}}
+      map:
+        type: array
+        x-kubernetes-list-type: map
+        x-kubernetes-list-map-keys: [name]
+        items: {type: object, properties: {name: {type: string}, port: {type: integer}}}
+      same:
+        type: array
+        x-kubernetes-list-type: map
+        x-kubernetes-list-map-keys: [name]
+        items: {type: object, properties: {name: {type: string}, port: {type: integer}}}
+      pairs:
+        type: array
+        x-kubernetes-list-type: map
+        x-kubernetes-list-map-keys: [a, b-c]
+        items: {type: object, properties: {a: {type: string}, b-c: {type: integer}}}
+  value:
+    atomic: [1, 2, 3]
+    set: [1, 2, 3]
+    other: [3, 1, 2]
+    map: [{name: a, port: 1}, {name: b, port: 2}]
+    same: [{name: b, port: 2}, {name: a, port: 1}]
+    pairs: [{a: x, b-c: 1}, {a: x, b-c: 2}, {a: y}]
+  rules:
+    - self.atomic == [1, 2, 3]
+    - self.atomic == [3, 2, 1]
+    - self.set == [3, 2, 1]
+    - "[3, 2, 1] == self.set"
+    - self.set == self.other
+    - self.set != self.other
+    - self.set == self.atomic
+    - self.atomic == self.other
+    - self.set == [1, 2]
+    - self.set == [1, 1, 2]
+    - self.set + [3, 4] == [1, 2, 3, 4]
+    - (self.set + [3, 4]).size() == 4
+    - (self.atomic + [3, 4]).size() == 5
+    - ([3, 4] + self.set).size() == 5
+    - self.set + self.other == self.other
+    - dyn(self.map) == self.same
+    - dyn(self.same) == self.map
+    - (dyn(self.map) + self.same).size() == 2
+    - (dyn(self.map) + self.same)[0].name == 'a'
+    - (self.map + self.map).size() == 2
+    - self.map.map(m, m.name) == ['a', 'b']
+    - self.map.exists_one(m, m.port == 2)
+    - self.pairs == self.pairs
+    - self.map == self.map
+    - "dyn(self.map) == [{'name':dyn('a'),'port':dyn(1)}, {'name':dyn('b'),'port':dyn(2)}]"
+    - "[{'name':dyn('a'),'port':dyn(1)}, {'name':dyn('b'),'port':dyn(2)}] == dyn(self.map)"
+    - "dyn(self.map[0]) == {'name':dyn('a'),'port':dyn(1)}"
+    - "{'name':dyn('a'),'port':dyn(1)} == dyn(self.map[0])"
+    - self.map[0] in self.map
+    - self.map[0] == self.map[0]
+    - (self.pairs + self.pairs).size() == 3
+    - 2 in self.set
+    - 5 in self.set
+    - self.set.max() == 3
+    - self.set.sum() == 7
+    - self.other.isSorted()
+    - self.other.indexOf(1) == 1
+    - self.atomic.slice(0, 2) == [1, 2]
+    - self.set.sort() == [1, 2, 3]
+    - self.set.exists(x, x > 3)
+    - self.map.sortBy(m, -m.port)[0].name == 'b'
+    - self.set.first().value() == 1
+    - sets.contains(self.set, [1])
+    - sets.equivalent(self.set, self.other)
+    - self.atomic.transformList(i, v, i + v) == [1, 3, 5]
+    - self.set.all(i, v, i < v)
+
+- about: a map
+  spec:
+    type: object
+    properties:
+      labels: {type: object, additionalProperties: {type: string}}
+      limits: {type: object, additionalProperties: {x-kubernetes-int-or-string: true}}
+      deep: {type: object, additionalProperties: {type: object, additionalProperties: {type: integer}}}
+  value:
+    labels: {a-b: x, app.kubernetes.io/name: web, namespace: y, __z: z}
+    limits: {cpu: 2, memory: 1Gi}
+    deep: {a: {b: 1}}
+  rules:
+    - "'a-b' in self.labels"
+    - "'a__dash__b' in self.labels"
+    - self.labels['app.kubernetes.io/name'] == 'web'
+    - self.labels.namespace == 'y'
+    - self.labels.__z == 'z'
+    - self.labels.absent == 'y'
+    - has(self.labels.absent)
+    - has(self.labels.namespace)
+    - self.labels.size() == 4
+    - self.labels.all(k, k.size() > 2)
+    - self.labels.all(k, v, k != v)
+    - self.labels.exists(k, v, v == 'z')
+    - self.labels.transformMap(k, v, v == 'x', v) == {'a-b':'x'}
+    - self.limits.cpu == 2
+    - quantity(self.limits.memory).isGreaterThan(quantity('1G'))
+    - self.limits.all(k, sign(quantity(string(self.limits[k]))) > 0)
+    - sign(quantity(self.limits.memory)) == 1
+    - self.deep.a.b == 1
+    - self.deep.a == {'b':1}
+    - self.deep == {'a':{'b':2}}
+    - self.deep[?'b'].hasValue()
+    - self.deep.?a.?b.orValue(0) == 1
+    - self.labels == self.labels
+
+- about: a property name that is not a CEL name is escaped
+  spec:
+    type: object
+    properties:
+      namespace: {type: string}
+      if: {type: string}
+      a-b: {type: string}
+      a.b: {type: string}
+      a/b: {type: string}
+      a__b: {type: string}
+      __proto: {type: string}
+      type: {type: string}
+      string: {type: string}
+  value: {namespace: n, if: i, a-b: dash, a.b: dot, a/b: slash, a__b: under, __proto: p, type: t, string: s}
+  rules:
+    - self.__namespace__ == 'n'
+    - self.__if__ == 'i'
+    - self.a__dash__b == 'dash'
+    - self.a__dot__b == 'dot'
+    - self.a__slash__b == 'slash'
+    - self.a__underscores__b == 'under'
+    - self.__underscores__proto == 'p'
+    - self.type == 't'
+    - self.string == 'x'
+    - has(self.__namespace__) && has(self.a__dash__b)
+
+- about: a value with no type takes part in equality only
+  spec:
+    type: object
+    properties:
+      a: {type: object, properties: {known: {type: string}, any: {x-kubernetes-preserve-unknown-fields: true}}}
+      b: {type: object, properties: {known: {type: string}, any: {x-kubernetes-preserve-unknown-fields: true}}}
+      c: {type: object, properties: {known: {type: string}, any: {x-kubernetes-preserve-unknown-fields: true}}}
+      open: {type: object, x-kubernetes-preserve-unknown-fields: true, properties: {known: {type: string}}}
+      shut: {type: object, x-kubernetes-preserve-unknown-fields: true, properties: {known: {type: string}}}
+      list: {type: array, items: {x-kubernetes-preserve-unknown-fields: true}, x-kubernetes-validations: [{rule: "false"}]}
+  value:
+    a: {known: x, any: {deep: [1, 2.5]}}
+    b: {known: x, any: {deep: [1, 2.5]}}
+    c: {known: x, any: {deep: [1, 3]}}
+    open: {known: x, extra: 1}
+    shut: {known: x, extra: 2}
+    list: [1]
+  rules:
+    - dyn(self.a) == self.b
+    - dyn(self.a) == self.c
+    - self.open.known == 'x'
+    - dyn(self.open) == self.shut
+    - self.open == self.open
+
+- about: an embedded resource has the fields of a resource
+  spec:
+    type: object
+    properties:
+      template:
+        type: object
+        x-kubernetes-embedded-resource: true
+        x-kubernetes-preserve-unknown-fields: true
+        x-kubernetes-validations:
+          - rule: self.kind == 'Pod'
+          - rule: self.metadata.name == 'other'
+      list:
+        type: array
+        items:
+          type: object
+          x-kubernetes-embedded-resource: true
+          x-kubernetes-validations: [{rule: "self.apiVersion == 'v1'"}]
+  value:
+    template: {apiVersion: v1, kind: Pod, metadata: {name: web, labels: {a: b}}, spec: {x: 1}}
+    list: [{apiVersion: v1, kind: Pod}, {apiVersion: v2, kind: Pod}]
+  rules:
+    - self.template.apiVersion == 'v1'
+    - self.template.metadata.name == 'web'
+    - has(self.template.metadata.generateName)
+    - self.list[1].kind == 'Pod'
+    - has(self.list[1].metadata)
+
+- about: the whole resource
+  root:
+    type: object
+    properties:
+      spec: {type: object, properties: {replicas: {type: integer}}}
+      status: {type: object, properties: {ready: {type: integer}}}
+    x-kubernetes-validations:
+      - rule: self.metadata.name == 'web'
+      - rule: self.metadata.name.size() > 10
+      - rule: self.kind == 'Widget' && self.apiVersion == 'example.com/v1'
+      - rule: has(self.metadata.generateName)
+      - rule: has(self.status)
+      - rule: self.spec.replicas > 5
+        fieldPath: .spec.replicas
+  object:
+    metadata: {name: web, namespace: default, labels: {a: b}}
+    spec: {replicas: 3}
+
+- about: rules in a list, a map and an object, with their paths
+  spec:
+    type: object
+    properties:
+      ports:
+        type: array
+        items:
+          type: object
+          properties:
+            port: {type: integer, x-kubernetes-validations: [{rule: self < 1000, message: too high}]}
+          x-kubernetes-validations: [{rule: has(self.port), message: needs a port}]
+      zones:
+        type: object
+        additionalProperties:
+          type: object
+          properties: {names: {type: array, items: {type: string, x-kubernetes-validations: [{rule: "self.startsWith('z')"}]}}}
+          x-kubernetes-validations: [{rule: self.names.size() == 1}]
+  value:
+    ports: [{port: 80}, {port: 8080}, {}]
+    zones: {a: {names: [z1]}, b: {names: [z1, y2]}}
+  rules: []
+
+- about: rules in allOf
+  spec:
+    type: object
+    properties:
+      min: {type: integer}
+      max: {type: integer}
+      items: {type: array, items: {type: string}}
+      inner: {type: object, properties: {name: {type: string}}}
+    allOf:
+      - x-kubernetes-validations: [{rule: self.min < self.max, message: min over max}]
+      - properties:
+          inner: {properties: {name: {x-kubernetes-validations: [{rule: self == 'a'}]}}}
+          items: {items: {x-kubernetes-validations: [{rule: self.size() == 1}]}}
+        allOf:
+          - x-kubernetes-validations: [{rule: self.max == 1}]
+      - properties: {undeclared: {x-kubernetes-validations: [{rule: "false"}]}}
+    anyOf:
+      - x-kubernetes-validations: [{rule: "false"}]
+  value: {min: 3, max: 2, items: [a, bb], inner: {name: b}}
+  rules: ["true"]
+
+- about: Kubernetes runs no rule of a schema that has rules in allOf only
+  root:
+    type: object
+    properties:
+      spec:
+        type: object
+        properties: {min: {type: integer}}
+        allOf: [{x-kubernetes-validations: [{rule: self.min > 3}]}]
+  object: {spec: {min: 1}}
+
+- about: messages
+  spec:
+    type: object
+    properties:
+      name: {type: string}
+      size: {type: integer}
+      a.b: {type: object, properties: {c: {type: string}}}
+      map: {type: object, additionalProperties: {type: string}}
+  value: {name: web, size: 3, a.b: {c: x}, map: {k: v}}
+  rules:
+    - {rule: "1 == 2", message: "  spaces around  "}
+    - {rule: "2 == 3 ", messageExpression: "'size is ' + string(self.size)", message: unused}
+    - {rule: "3 == 4", messageExpression: "'  trimmed  '"}
+    - {rule: "4 == 5", messageExpression: "''", message: fallback}
+    - {rule: "5 == 6", messageExpression: "'two\\nlines'", message: fallback}
+    - {rule: "6 == 7", messageExpression: "'a'.substring(5)", message: fallback}
+    - {rule: "7 == 8", messageExpression: "self.name.format([])"}
+    - {rule: "8 == 9", messageExpression: "'%s has %d'.format([self.name, self.size])"}
+    - {rule: "9 == 10", messageExpression: "['x'].map(x, x + x)[0] + string(quantity('1k').asInteger())"}
+    - {rule: "10 == 11", fieldPath: .name}
+    - {rule: "11 == 12", fieldPath: ".map['k']"}
+    - {rule: "12 == 13", message: "a\ttab"}
+
+- about: oldSelf
+  spec:
+    type: object
+    properties: {name: {type: string}}
+  value: {name: web}
+  rules:
+    - self.name == oldSelf.name
+    - {rule: "oldSelf.hasValue()", optionalOldSelf: true}
+    - {rule: "!oldSelf.hasValue() || oldSelf.value().name == self.name", optionalOldSelf: true}
+    - {rule: "oldSelf.optMap(o, o.name == 'x').orValue(false)", optionalOldSelf: true}
+    - {rule: "self.name == 'other'", optionalOldSelf: true, messageExpression: "'not ' + self.name"}
+
+- about: optionals and absent fields
+  spec:
+    type: object
+    properties:
+      present: {type: string}
+      absent: {type: string}
+      object: {type: object, properties: {inner: {type: string}}}
+      list: {type: array, items: {type: string}}
+  value: {present: x, list: [a]}
+  rules:
+    - self.?present.hasValue()
+    - self.?absent.hasValue()
+    - self.?absent.orValue('d') == 'd'
+    - self.?object.?inner.hasValue()
+    - self.?object.inner.orValue('d') == 'd'
+    - self.list[?0].orValue('') == 'a'
+    - self.list[?1].hasValue()
+    - self.?list[?0].optMap(x, x + 'b').value() == 'ab'
+    - self.?present.optFlatMap(x, optional.none()).hasValue()
+    - self.absent == 'x'
+    - has(self.object) && self.object.inner == 'x'
+    - "[?self.?absent, ?self.?present] == ['x']"
+    - "{?'a':self.?absent}.size() == 1"
+    - self.object.inner == 'x'
+    - self.list[1] == 'x'
+
+- about: Kubernetes' libraries on typed values
+  spec:
+    type: object
+    properties:
+      cpu: {type: string}
+      url: {type: string}
+      cidr: {type: string}
+      version: {type: string}
+      name: {type: string}
+      hosts: {type: array, items: {type: string}}
+  value:
+    cpu: 500m
+    url: https://example.com:8443/a?b=c
+    cidr: 10.0.0.0/8
+    version: v1.2.3
+    name: Web_1
+    hosts: [b.example, a.example]
+  rules:
+    - quantity(self.cpu).isLessThan(quantity('1'))
+    - quantity(self.cpu).add(quantity('500m')) == quantity('1')
+    - quantity('1') == quantity(self.cpu).add(quantity('500m'))
+    - isQuantity(self.name)
+    - url(self.url).getHost() == 'example.com:8443'
+    - url(self.url).getQuery() == {'b':['d']}
+    - cidr(self.cidr).containsIP('10.1.2.3')
+    - cidr(self.cidr).containsIP(ip('11.1.2.3'))
+    - semver(self.version, true).isGreaterThan(semver('1.2.0'))
+    - semver(self.version).major() == 1
+    - "!format.dns1123Label().validate(self.name).hasValue()"
+    - format.named('dns1123Subdomain').value().validate(self.hosts[0]) == optional.none()
+    - self.hosts.isSorted()
+    - self.hosts.sort().join(',') == 'a.example,b.example'
+    - self.name.lowerAscii().split('_') == ['web', '1']
+    - self.name.find('[0-9]+') == '1'
+    - self.name.findAll('[a-z]') == ['e', 'b']
+    - self.name.replace('_', '-').matches('^[a-zA-Z0-9-]+$')
+    - "'%s-%d'.format([self.name, 1]) == 'Web_1-1'"
+    - ip(self.name) == ip('1.2.3.4')
+
+- about: an object holds its null properties and its raw names
+  spec:
+    type: object
+    properties:
+      empty: {type: array, x-kubernetes-list-type: set, items: {type: integer}}
+      object: &named
+        type: object
+        properties:
+          name: {type: string}
+          a-b: {type: string}
+          o: {type: string, nullable: true}
+          namespace: {type: string}
+          a__dot__b: {type: string}
+      objects: {type: array, items: *named}
+  value:
+    empty: []
+    object: {name: x, a-b: y, o: null, namespace: n, a__dot__b: q}
+    objects: [{name: x, o: null}]
+  rules:
+    - "size(dyn(self.object)) == 5"
+    - "size(dyn(self.object)) == 4"
+    - "dyn(self.object).size() == 3"
+    - "'o' in dyn(self.object)"
+    - "'a-b' in dyn(self.object)"
+    - "'a__dash__b' in dyn(self.object)"
+    - "'namespace' in dyn(self.object)"
+    - "'__namespace__' in dyn(self.object)"
+    - "'a__dot__b' in dyn(self.object)"
+    - "'a__underscores__dot__underscores__b' in dyn(self.object)"
+    - "dyn(self.object)['a-b'] == 'y'"
+    - "dyn(self.object)[?'a-b'].hasValue()"
+    - "dyn(self.object)['namespace'] == 'n'"
+    - "dyn(self.object).?o.hasValue()"
+    - "dyn(self.object).map(k, k).size() == 5"
+    - "dyn(self.object).exists(k, k == 'o')"
+    - "dyn(self.object).exists(k, k == 'a__dash__b')"
+    - "dyn(self.object).all(k, v, true)"
+    - "dyn(self.object).exists(k, v, v == 'y')"
+    - "dyn(self.object).transformMap(k, v, k).size() == 4"
+    - "dyn(self.object) == {'name':'x','a__dash__b':'y','__namespace__':'n','a__dot__b':'q'}"
+    - "{'name':'x','a-b':'y','namespace':'n','a__dot__b':'q', 'o': 'z'} == dyn(self.object)"
+    - "dyn(self.object) == {'name':'x','a-b':'y','namespace':'n','a__dot__b':'q', 'o': 'z'}"
+    - "dyn(self.object) == {'name':'x','a-b':'y','namespace':'n','a__dot__b':'q', 'p': 'z'}"
+    - "self.object == self.object"
+    - "self.object in [self.object]"
+    - "dyn([]) + dyn(self.object) == []"
+    - "'%s'.format([self.objects]) == ''"
+    - "{'name': dyn('x'), 'o': dyn('z')} == dyn(self.object)"
+    - "([] + self.empty + [1, 1]).sum() == 1"
+    - "([1, 1] + self.empty).sum() == 2"

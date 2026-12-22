@@ -316,7 +316,12 @@ let
     touch "$out"
   '';
 
-  pythonChecks = pkgs.callPackages ./python-checks.nix { inherit (root.passthru) eknDevEnv; };
+  ekn-celoracle = pkgs.callPackage ../tools/celoracle/package.nix { };
+
+  pythonChecks = pkgs.callPackages ./python-checks.nix {
+    inherit (root.passthru) eknDevEnv;
+    inherit ekn-celoracle;
+  };
 in
 {
   inherit
@@ -340,13 +345,19 @@ in
   shell = pkgs.callPackage ./shell.nix {
     python = pkgs.python3;
     inherit (pkgs.python3Packages) sphinx myst-parser furo;
+    inherit ekn-celoracle;
     inherit (root.passthru) eknDevEnv;
     inherit ((import sources.nixvenv { inherit pkgs; }).lib) nixvenv;
     inherit ((import sources.vivarium { inherit pkgs sources; }).packages) vivarium;
   };
 
   checks = examples.checks // {
-    inherit (pythonChecks) lint format types;
+    inherit (pythonChecks)
+      lint
+      format
+      types
+      cel-oracle
+      ;
     inherit
       package-ref
       extend
@@ -382,6 +393,7 @@ in
         pythonChecks.lint
         pythonChecks.format
         pythonChecks.types
+        pythonChecks.cel-oracle
       ];
     } "printf '%s\\n' $checks > $out";
   };
