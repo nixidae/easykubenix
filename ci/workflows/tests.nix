@@ -45,8 +45,8 @@
           access-tokens = github.com=''${{ github.token }}
           experimental-features = nix-command flakes ca-derivations dynamic-derivations recursive-nix
           trusted-users = root runner
-          trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= lillecarl.cachix.org-1:NN/LLMg7mbyvZCu32Qlo8LpSHqNw7Rr3VBCEYQvRpT0=
-          substituters = https://cache.nixos.org?priority=1 https://lillecarl.cachix.org?priority=2
+          trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= nixidae.cachix.org-1:uCaVnitr9gF6HEQsBCFO7nAFaTpKMq9kiIFFvmh1tuA= lillecarl.cachix.org-1:NN/LLMg7mbyvZCu32Qlo8LpSHqNw7Rr3VBCEYQvRpT0=
+          substituters = https://cache.nixos.org?priority=1 https://nixidae.cachix.org?priority=2 https://lillecarl.cachix.org?priority=3
         '';
       }
       # A test builds in a chroot store as the runner's user, so Nix unshares
