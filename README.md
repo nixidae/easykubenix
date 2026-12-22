@@ -15,17 +15,22 @@ approach uses the Kubernetes API server as the single source of truth for
 validation.
 
 ## Usage
-Define your resources using the NixOS module system. The top-level attribute
-is `kubernetes`, followed by the resource `kind`, then the resource name.
+Define your resources using the NixOS module system. `kubernetes.objects` takes
+the namespace, then the kind, then the name.
 
 ```nix
 {
-  kubernetes.objects.default.ConfigMap.my-awesome-configmap = {
-    stringData."config.json" = builtins.toJSON { key = "value"; };
+  kubernetes.objects.default.ConfigMap.my-app = {
+    data."config.json" = builtins.toJSON { key = "value"; };
   };
 
-  kubernetes.objects.default.Deployment.my-app = {
-    spec.replicas = 3;
+  kubernetes.objects.default.Deployment.my-app.spec = {
+    replicas = 3;
+    selector.matchLabels.app = "my-app";
+    template = {
+      metadata.labels.app = "my-app";
+      spec.containers = [ { name = "my-app"; image = "nginx:1.29"; } ];
+    };
   };
 }
 ```
@@ -36,7 +41,7 @@ checks and applies the result. The
 shows each step.
 
 #### Quirks:
-The namespace "none" in ```kubernetes.resources.none.kind.name``` is reserved
+The namespace "none" in `kubernetes.objects.none.<kind>.<name>` is reserved
 for not setting any namespace. If you create resources in the none namespace
 you must set metadata.namespace yourself.
 
