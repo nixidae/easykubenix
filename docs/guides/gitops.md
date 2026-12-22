@@ -67,9 +67,9 @@ $ ekn --file deployment.nix kubeapply --target bootstrap
 
 The [bootstrap example](../examples.md#bootstrapping-gitops) is complete. The
 modules of the unit get the outer configuration as `parent`. Read its settings,
-such as `parent.deployment.deployBranch`. Do not read its results, such as
-`parent.kubernetes.generated`: they contain this unit, and the evaluation fails
-with infinite recursion.
+such as `parent.deployment.deployBranch`. Do not read this unit's own objects
+in `parent.kubernetes.deploymentUnits`: the evaluation fails with infinite
+recursion.
 
 ### Hand the objects over
 

@@ -1,5 +1,5 @@
 # Build ArgoCD's `argocd.argoproj.io/tracking-id` annotation value for an
-# object, as a function suitable for a `gitOps.targets.<name>.annotations`
+# object, as a function suitable for a `deployment.units.<name>.annotations`
 # entry.
 #
 # ArgoCD decides whether an object belongs to an Application from a tracking

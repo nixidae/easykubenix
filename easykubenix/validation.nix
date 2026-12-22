@@ -97,7 +97,7 @@ in
       description = ''
         A directory of Kubernetes OpenAPI v3 group-version documents, in the
         layout of the Kubernetes source tree's `api/openapi-spec/v3`.
-        `validation.schemaCheck` and `ekn schemacheck --offline` read the
+        `validation.schemaCheck` and `ekn schema-check --offline` read the
         built-in kinds' schemas from it.
       '';
     };

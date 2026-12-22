@@ -11,7 +11,11 @@ let
   importyaml = types.submodule {
     options = {
       src = mkOption {
-        description = "Should be either a derivation or URL for builtins.fetchTree";
+        description = ''
+          The file that holds the YAML stream: a derivation, such as
+          `pkgs.fetchurl { ... }`, or a string that names a store path, such
+          as `"''${./manifests.yaml}"`. It does not take a URL.
+        '';
         type = types.either types.package types.str;
       };
       transformers = mkOption {

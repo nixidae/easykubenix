@@ -11,8 +11,6 @@
     values.controller.replicaCount = 2;
   };
 
-  kubernetes.objects.none.Namespace.ingress-nginx = { };
-
   # The chart has no value for this field.
   kubernetes.objects.ingress-nginx.Deployment.ingress-nginx-controller = {
     spec.template.spec.containers = lib.mkNamedList {

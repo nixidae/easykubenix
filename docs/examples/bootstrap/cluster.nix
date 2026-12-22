@@ -22,7 +22,6 @@
     ekn.environment = "bootstrap-example";
 
     deployment = {
-      enable = true;
       deployBranch = "deploy";
 
       units = {

@@ -40,8 +40,9 @@ kind and name replaces the installed one.
 
 ## Where it runs
 
-- `ekn schema-check`: against the cluster, with the yannh fallback.
-  `--offline` reads the pinned spec and reaches no network.
+- `ekn schema-check`: against the cluster that `ekn.clusterUid` names, with
+  the yannh fallback. `--offline` reads the pinned spec and reaches no
+  network.
 - `ekn render --validate`: the offline check on the render. Violations go
   to stderr, and nothing is written.
 - `ekn kubeapply`: the live check, after the cluster fence and before the
@@ -136,8 +137,9 @@ or data type that no required provider declares, and a provider that
 
 It runs in four places:
 
-- `ekn tofu plan|apply|destroy`: before the first `tofu init`, for every
-  unit in the chain. `--skip-schema-check` turns it off.
+- `ekn tofu plan|apply|output`: before the first `tofu init`, for every
+  unit in the chain. `--skip-schema-check` turns it off. `ekn tofu destroy`
+  does not run it.
 - `ekn kubeapply`: before the cache push and the first write, for every unit
   that an applied object names in its `ekn.dev/tofu-units` annotation.
   `--skip-schema-check` turns it off.

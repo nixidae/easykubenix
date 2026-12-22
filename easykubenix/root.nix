@@ -117,7 +117,11 @@ in
               nixos = mkOption {
                 type = types.nullOr classes.nixos;
                 default = null;
-                description = "A host that ekn applies: usually a generator's result.";
+                description = ''
+                  A host: usually a generator's result. ekn does not apply it.
+                  `deployment.nixosUnits.<name>.toplevel` is the system to
+                  deploy with your own tools.
+                '';
                 example = lib.literalExpression ''config.generators.rs501a { name = "cp1"; }'';
               };
               path = mkOption {

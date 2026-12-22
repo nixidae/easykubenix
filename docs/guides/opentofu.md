@@ -48,11 +48,13 @@ has every provider and version of the OpenTofu registry:
 
 - `latest` and `latestWhere` never select a prerelease. Name the version to
   get one.
-- The first use downloads the registry index, about 420 MB.
+- The first use downloads the registry index, about 580 MB unpacked.
 - The index comes from the `opentofu-registry` input of easykubenix. Newer
   providers arrive when you update easykubenix.
 
-easykubenix writes `required_providers` from this list.
+easykubenix writes `required_providers` from this list. An entry that you write
+yourself in `tofu.terraform.required_providers` replaces all of them
+(nixidae/nixidae#2074), so write each provider there.
 
 `ekn commit` writes each unit's `config.tf.json` and `providers.json` to the
 branch. `providers.json` has the version that each provider resolved to. Read

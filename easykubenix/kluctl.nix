@@ -34,7 +34,7 @@ let
   # that sets these options and never builds a kluctl project is not using
   # kluctl, and now says nothing.
   deprecation = ''
-    The kluctl integration is deprecated (easykubenix issue #2); it still
+    The kluctl integration is deprecated (nixidae/nixidae#143); it still
     works but will be removed.
 
     `ekn kubeapply` applies and prunes natively, using `ekn.resourcePriority`
@@ -88,7 +88,7 @@ in
   _class = "kubernetes";
 
   # Both options moved out of `kluctl.*` because neither is kluctl's any more:
-  # `ekn`'s own `apply_and_prune` reads them (see ekn/src/ekn/apply.py) to
+  # `ekn`'s own `apply_and_prune` reads them (see ekn/src/ekn/engine.py) to
   # order barriers and to scope pruning, and it does so whether or not kluctl
   # is used at all. `mkRenamedOptionModule` keeps existing definitions working
   # and warns with the new path, so a config only has to move once.

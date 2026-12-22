@@ -56,13 +56,13 @@ def resolved_targets(gitops_targets: dict[str, GitOpsTargetEntry]) -> dict[GitOp
     `{GitOpsTarget: [manifest, ...]}`.
 
     The Nix side (`kubernetes.deploymentUnits`) has already resolved each
-    object's `ekn.gitOpsTarget` name against `gitOps.targets` and grouped
+    object's `ekn.deploymentUnit` name against `deployment.units` and grouped
     objects by target name -- there is no index/lookup left to build here,
     just a merge for the (unusual but valid) case of two named targets
     sharing the same path. Each entry is already validated (see
     `ekn.eval.GitOpsTargetEntry`) by the time it reaches here. The branch
     these all land on is instance-wide
-    (`gitOps.deployBranch`/`gitOps.sourceBranch`), not part of a target --
+    (`deployment.deployBranch`/`deployment.sourceBranch`), not part of a target --
     targets are pure path-routing.
 
     Each target's `rawFiles` (paths only, per easykubenix) are read and
@@ -254,7 +254,7 @@ def without_crd_references(content: str) -> str | None:
 def file_groups(result: GitOpsManifestsResult, *, skip_crds: bool = False) -> list[tuple[str, str]]:
     """Merge every GitOps target's rendered objects into one file list.
 
-    Targets are pure path-routing (`gitOps.targets.<name>.path`) -- there is
+    Targets are pure path-routing (`deployment.units.<name>.path`) -- there is
     only one `(deployBranch, sourceBranch)` pair per instance (see
     `branches`), so there is nothing left to group by branch here.
 

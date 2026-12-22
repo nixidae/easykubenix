@@ -107,10 +107,10 @@ in
               };
               noHooks = mkOption {
                 description = ''
-                  Wether to include Helm hooks.
+                  Leave the Helm hooks out of the render (`--no-hooks`).
 
-                  Without this all hooks run immediately on apply since we are bypassing the Helm CLI.
-                  However, some charts only have minor validation hooks (e.g., upgrade version skew validation) and are safe to ignore.
+                  Without this, `kubernetes.helmHooks` keeps the install and upgrade hooks, and they run at once on apply: there is no Helm release.
+                  Some charts only have minor validation hooks (e.g., upgrade version skew validation), which are safe to leave out.
                 '';
                 type = types.bool;
                 default = false;
@@ -136,9 +136,9 @@ in
                   cluster: ArgoCD gates all seven of its ServiceMonitor
                   templates this way and offers no override value, so the
                   component deploying everything else was the one thing nothing
-                  scraped. Six further charts that same repository pins carry
-                  the same gate -- argo-workflows, oauth2-proxy, reloader,
-                  openebs, aws-ebs-csi -- so it is a class rather than one
+                  scraped. Other charts carry the same gate, such as
+                  argo-workflows, oauth2-proxy, reloader, openebs and
+                  aws-ebs-csi -- so it is a class rather than one
                   chart's quirk, and the right place to set this is wherever
                   every chart is rendered rather than on each one that bites.
 

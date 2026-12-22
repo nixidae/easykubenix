@@ -8,6 +8,8 @@ value for:
 :language: nix
 ```
 
+A release with a `namespace` also creates that Namespace.
+
 `fetchHelm` downloads the chart with a fixed hash. A chart in a Git repository
 works too: `chart` takes any directory. The build of the configuration runs
 `helm template`, so an evaluation needs a Nix that can build
@@ -28,8 +30,8 @@ works too: `chart` takes any directory. The build of the configuration runs
 
 Set `includeCRDs = true` to add the CRDs in the chart's `crds` directory. The
 objects of such a kind need an `apiVersion`, which
-`kubernetes.apiMappings` gives. A CRD in the same configuration sets its own
-mapping.
+`kubernetes.apiMappings` gives. A CRD from a chart or from `importyaml` sets
+its own mapping.
 
 ## Hooks
 

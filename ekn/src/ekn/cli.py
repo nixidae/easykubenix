@@ -123,7 +123,7 @@ class NixCommand(Command):
 
     file: _Path | None = opt(None, short="f", help="Nix file to evaluate.")
     flake: str | None = opt(
-        None, help="Flake reference (e.g. '.#myconfig'). Evaluates outputs.eknConfig.<system>.<attr>."
+        None, help="Flake reference (e.g. '.#myconfig'). Evaluates outputs.eknConfig.<system>.myconfig."
     )
 
 
@@ -690,12 +690,13 @@ class _TofuCommand(AttrCommand):
     # applies the whole instance.
     target: str = opt(
         required=True,
-        help='The `class = "tf"` deployment unit to act on. Its dependencies run first, deepest first.',
+        help='The `class = "tf"` deployment unit to act on. `plan` and `apply` run its dependencies first, deepest first.',
     )
 
     skip_schema_check: bool = opt(
         False,
-        help="Do not check each unit's config.tf.json against its tofu.jsonSchema before running tofu.",
+        help="Do not check each unit's config.tf.json against its tofu.jsonSchema before running tofu. "
+        "`destroy` never runs the check.",
     )
 
     @contextlib.asynccontextmanager

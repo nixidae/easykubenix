@@ -18,12 +18,9 @@
   # never renders one and has no reason to know the mapping.
   kubernetes.apiMappings.Application = "argoproj.io/v1alpha1";
 
-  # `ekn kubeapply` applies barriers in `ekn.resourcePriority` order, and a
-  # Namespace sorts at 20 -- before everything in here that goes into it. The
-  # chart does not create it, and neither does anything else: this is a
-  # bootstrap, so nothing has run before it.
-  kubernetes.objects.none.Namespace.argocd = { };
-
+  # The release's `namespace` also creates the Namespace object. `ekn
+  # kubeapply` applies barriers in `ekn.resourcePriority` order, and a
+  # Namespace sorts at 20 -- before everything in here that goes into it.
   helm.releases.argo-cd = {
     chart = pkgs.fetchHelm {
       repo = "https://argoproj.github.io/argo-helm";
@@ -70,9 +67,8 @@
   # this avoids. `clusterRepoURL` is an option cluster.nix declares itself, so
   # this reaches the user's own options too, not just easykubenix' built-ins.
   #
-  # Read the parent's *inputs* like these. Reading its rendered outputs
-  # (`kubernetes.generated`, `kubernetes.deploymentUnits`) closes a loop back
-  # through this instance and recurses.
+  # Read the parent's *inputs* like these. Reading this instance's own objects
+  # back, from `kubernetes.deploymentUnits`, closes a loop and recurses.
   kubernetes.objects.argocd.Application.root = {
     spec = {
       project = "default";

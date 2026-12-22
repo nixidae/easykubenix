@@ -28,7 +28,7 @@ let
           spec.selfSigned = { };
         };
 
-        kubernetes.objects.none.Certificate.example = {
+        kubernetes.objects.custom-ns.Certificate.example = {
           spec.dnsNames = [ "example.com" ];
           spec.secretName = "example-tls";
           spec.issuerRef.name = "selfsigned";

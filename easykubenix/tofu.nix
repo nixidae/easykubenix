@@ -181,11 +181,11 @@ in
         `opentofu_plugins_test` in its opentofu package, which runs `tofu init`
         with the proxy pointed at a dead port.
 
-        A provider still has to be declared to OpenTofu as well, in
-        `tofu.terraform.required_providers`. This option only decides which
-        binaries exist. Name it there without a registry host --
-        `hashicorp/random`, not `registry.terraform.io/hashicorp/random`; an
-        assertion explains why.
+        easykubenix also declares each selected provider to OpenTofu, in
+        `tofu.terraform.required_providers`. An entry of your own there
+        replaces all of those (nixidae/nixidae#2074), so then declare every
+        provider. Name it without a registry host -- `hashicorp/random`, not
+        `registry.terraform.io/hashicorp/random`; an assertion explains why.
 
         Nothing is fetched at evaluation. `plugins` is nixpkgs'
         `terraform-providers`, built from a `providers.json` checked into
@@ -257,7 +257,7 @@ in
     '';
 
     output = block ''
-      Outputs, keyed by name. `tofu output -json` is what reads these back.
+      Outputs, keyed by name. `ekn tofu output` reads one back.
     '';
 
     variable = block ''
@@ -393,7 +393,8 @@ in
   # ends up asking for a version it did not pin -- and the failure is the
   # quiet kind, because OpenTofu resolves the requirement it was given and
   # fetches from the network whatever the store happens to hold. `mkDefault`,
-  # so naming one by hand still wins.
+  # so a definition by hand wins; it wins over the whole set
+  # (nixidae/nixidae#2074).
   config.tofu.terraform.required_providers = lib.mkDefault (
     lib.listToAttrs (lib.concatMap providerRequirement (cfg.providers cfg.package.plugins))
   );

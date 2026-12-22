@@ -51,7 +51,14 @@ in
   ];
 
   options.deployment = {
-    enable = lib.mkEnableOption "rendering objects into named deployment units";
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Nothing reads this option: units render with or without it. See
+        nixidae/nixidae#2073.
+      '';
+    };
 
     fieldManager = lib.mkOption {
       type = lib.types.str;
@@ -514,8 +521,8 @@ in
             # `ekn.deploymentUnit` is EKN-only routing and is stripped before
             # render, so before this the cluster held no record of it. Nor did
             # it hold `ekn.dev/environment` for most objects: `ekn` stamps
-            # that at apply time (see `_with_environment_label` in
-            # ekn/src/ekn/apply.py), and on a GitOps cluster nearly every
+            # that at apply time (see `ENVIRONMENT_LABEL` in
+            # ekn/src/ekn/engine.py), and on a GitOps cluster nearly every
             # object reaches the API server through ArgoCD instead, carrying
             # whatever the committed YAML carries. Measured on a live cluster:
             # an `Application` synced that way had no labels at all.
@@ -574,12 +581,11 @@ in
                 # genuinely needs it -- an ArgoCD root Application has to
                 # name the branch and path it syncs, and those live up here.
                 #
-                # Reading a rendered output through this closes a loop and
-                # evaluation hits infinite recursion rather than a readable
-                # error: `parent.kubernetes.deploymentUnits` is built *from*
-                # this instance, and `generated`/`generatedWithEkn` run the
-                # assertion checker that `deploymentUnits` also runs. Read
-                # inputs -- `parent.deployment.deployBranch`,
+                # Reading this instance's own entry of
+                # `parent.kubernetes.deploymentUnits` through this closes a
+                # loop, and evaluation hits infinite recursion rather than a
+                # readable error: that entry is built *from* this instance.
+                # Read inputs -- `parent.deployment.deployBranch`,
                 # `parent.ekn.environment`, a module's own options -- not
                 # results.
                 parent = config;

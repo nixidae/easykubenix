@@ -1,7 +1,6 @@
 { config, ... }:
 {
   deployment = {
-    enable = true;
     deployBranch = "deploy";
     units.shop.path = "clusters/production/shop";
   };

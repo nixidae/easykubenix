@@ -1,8 +1,9 @@
 # Examples
 
 All source files live under `docs/examples/` and are also run as CI checks.
-Each example calls `easykubenix` to produce Kubernetes manifests and verifies
-the output is valid JSON/YAML.
+Each example calls `easykubenix` to produce Kubernetes manifests. Its check
+reads the output: most examples must be valid JSON and YAML, and each object
+must have an `apiVersion`, a `kind` and `metadata`.
 
 ## Basic Resources
 
@@ -162,8 +163,8 @@ and run through the same transformer/generator pipeline.
 :language: nix
 ```
 
-The `fetchHelm` function downloads and renders the chart. A chart list stays a
-plain list. To override one entry of it by name, give the same field an
+The `fetchHelm` function downloads the chart, and `helm.releases` renders it. A
+chart list stays a plain list. To override one entry of it by name, give the same field an
 `mkNamedList` value in your own module. The attribute name selects the entry:
 
 ```nix
@@ -205,17 +206,16 @@ annotations. The Deployment spawns a matching VerticalPodAutoscaler.
 
 ## Edge Cases
 
-Tests cluster-scoped resources (`Namespace`, `ClusterIssuer`, `Certificate`),
-custom `apiMappings` for non-standard kinds, and the `none` pseudo-namespace
+Tests cluster-scoped resources (`Namespace`, `ClusterIssuer`), custom `apiMappings` for non-standard kinds, and the `none` pseudo-namespace
 for resources without a namespace.
 
 ```{literalinclude} ./examples/edge-cases/default.nix
 :language: nix
 ```
 
-Note that `none.Namespace`, `none.ClusterIssuer`, and `none.Certificate` are
-cluster-scoped (no `metadata.namespace`). The `kube-system` ConfigMap
-demonstrates a resource in an existing namespace.
+Note that `none.Namespace` and `none.ClusterIssuer` are cluster-scoped (no
+`metadata.namespace`). The `kube-system` ConfigMap demonstrates a resource in
+an existing namespace.
 
 ---
 
@@ -283,9 +283,8 @@ Application's `targetRevision` and `path` in agreement with the branch and
 target the parent actually commits to, instead of the two being written out
 twice and drifting. It reaches user-declared options too — `clusterRepoURL`
 above is declared by `cluster.nix`, not by easykubenix. Read the parent's
-*inputs* through it; reading its rendered outputs (`kubernetes.generated`,
-`kubernetes.deploymentUnits`) closes a loop back through the nested instance and
-recurses.
+*inputs* through it. Reading the nested instance's own objects back, from
+`kubernetes.deploymentUnits`, closes a loop and recurses.
 
 Because the nested instance is a complete easykubenix instance, it has its own
 `validationScript` — which is the only way these objects get an API server at

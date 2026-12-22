@@ -17,7 +17,8 @@ $ ekn --file deployment.nix kubeapply
 ## Name the cluster
 
 `ekn.clusterUid` is the `uid` of the `kube-system` namespace. `ekn kubeapply`,
-`clusterdiff`, `secrets` and `reclaim` refuse to run against another cluster.
+`clusterdiff`, `schema-check`, `secrets` and `reclaim` refuse to run against
+another cluster.
 Your kubeconfig can select the wrong cluster, and an apply there would
 succeed.
 
@@ -36,8 +37,9 @@ have the label and are not in the configuration.
 
 - The configuration has it.
 - Another object owns it (`ownerReferences`).
-- Neither `ekn` nor the GitOps engine ever applied it. Controllers copy labels
-  from a Service or a Certificate to the objects that they make.
+- Neither `ekn` nor the `fieldManager` of its unit ever applied it.
+  Controllers copy labels from a Service or a Certificate to the objects that
+  they make.
 
 Give each configuration its own `ekn.environment`. Two that share a value on
 one cluster delete each other's objects. A new value for a deployed
@@ -59,9 +61,10 @@ declare units.
 
 Objects go out in groups, and each group waits for the one before it.
 `ekn.resourcePriority` gives each kind a number. The defaults follow Helm:
-namespaces first, then CRDs, then the rest. `ekn` waits until a CRD is
-established. A kind that the setting does not name has the number 1000, which
-puts custom resources after everything built in.
+namespaces, then Secrets and ConfigMaps, then CRDs, then workloads. `ekn` waits
+until a CRD is established. A kind that the setting does not name, such as a
+custom resource, has the number 1000. Only `APIService` and the admission
+webhook configurations go after it.
 
 An operator can install a CRD while the apply runs, and a strict order then
 fails. `--converge` applies all objects from one queue and tries again those
