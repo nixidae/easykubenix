@@ -8,20 +8,8 @@ is `lib.easykubenix`, and the command-line tool is `packages.ekn`.
 Put this in `deployment.nix`. Pass your own `pkgs`, so that easykubenix uses
 your package set:
 
-```nix
-{ pkgs ? import <nixpkgs> { } }:
-let
-  easykubenix = (import (builtins.fetchTarball "https://github.com/nixidae/easykubenix/archive/main.tar.gz") {
-    inherit pkgs;
-  }).lib.easykubenix;
-in
-easykubenix {
-  modules = [
-    {
-      kubernetes.objects.default.ConfigMap.app-config.data.mode = "production";
-    }
-  ];
-}
+```{literalinclude} getting-started/deployment.nix
+:language: nix
 ```
 
 `kubernetes.objects` takes the namespace, then the kind, then the name.
