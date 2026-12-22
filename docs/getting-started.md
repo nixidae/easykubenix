@@ -12,7 +12,9 @@ your package set:
 :language: nix
 ```
 
-`kubernetes.objects` takes the namespace, then the kind, then the name.
+`kubernetes.objects` takes the namespace, then the kind, then the name. An
+object under the namespace `none` gets no namespace. Use it for a kind that has
+none, such as `Namespace`.
 
 ## Render and check it
 
@@ -49,5 +51,8 @@ again.
 
 ## Next steps
 
-- {doc}`examples` shows Helm charts, list helpers and other modules.
-- {doc}`options` lists every option.
+- {doc}`guides/apply`: delete what you removed, and apply one part.
+- {doc}`guides/helm`: use a chart and change what it produces.
+- {doc}`guides/gitops`: write the manifests to a branch for ArgoCD or Flux.
+- {doc}`examples`: list helpers, generators and other modules.
+- {doc}`command` and {doc}`options`: every command and option.

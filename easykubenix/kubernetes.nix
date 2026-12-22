@@ -1371,7 +1371,8 @@ in
                 object without it is deleted by the next whole-instance
                 `--prune`: that selector excludes the hand-applied units by
                 label value, and `notin` matches an object with no such label
-                at all. `ekn commit` still writes the file byte-identical.
+                at all. `ekn commit` adds nothing: it writes the same keys
+                in the same order, as YAML.
               '';
             };
           };

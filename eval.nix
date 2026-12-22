@@ -80,6 +80,15 @@ let
       );
     };
 
+    # Sphinx beside `ekn`: the command reference reads its parser. pynix's
+    # `docs` extra puts Sphinx in the set.
+    docsEnv = pythonSet.mkVirtualEnv "easykubenix-docs-env" {
+      ekn = [ ];
+      sphinx = [ ];
+      myst-parser = [ ];
+      furo = [ ];
+    };
+
     # `caBundle` is not optional. `internal.nix` and `lib/parseYamlStream.nix`
     # run this program inside a Nix build sandbox, which sets `SSL_CERT_FILE` to
     # a path that deliberately does not exist -- and `ekn` imports pygit2, which
@@ -149,6 +158,7 @@ let
   eknPythonSet = lanes.${nixLane}.pythonSet;
   eknCli = lanes.${nixLane}.ekn;
   eknDevEnv = lanes.${nixLane}.devEnv;
+  eknDocsEnv = lanes.${nixLane}.docsEnv;
 
   # Modules neither class owns. Both carry no `_class`, which is what lets
   # them be imported into either evaluation, and neither declares an option
@@ -475,7 +485,12 @@ let
       # This repository's own build of the CLI, from `ekn/`. pynix builds no
       # `ekn` at all -- see `eknPythonSet` above.
       ekn = eknCli;
-      inherit eknDevEnv nixvenv lanes;
+      inherit
+        eknDevEnv
+        eknDocsEnv
+        nixvenv
+        lanes
+        ;
     };
 
     /**

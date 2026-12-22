@@ -18,6 +18,7 @@ The generated manifest will contain 5 items with `apiVersion`, `kind`, and
 
 ---
 
+(named-lists)=
 ## Named Lists
 
 Demonstrates the `mkNamedList`, `mkNumberedList` and `mkReplaceList` helpers for
@@ -242,6 +243,7 @@ all: nothing can serve a webhook in this harness, so registering one before
 the custom resources would stall every one of them for its full timeout. The `apiMappings` option tells easykubenix what
 apiVersion to use for each custom kind.
 
+(bootstrapping-gitops)=
 ## Bootstrapping GitOps
 
 A GitOps engine cannot sync itself into existence. The controller, its CRDs and
