@@ -7,7 +7,6 @@
 !/.gitignore
 !/LICENSE
 !/README.md
-!/TODO.md
 !/checks.nix
 !/ci/
 !/default.nix

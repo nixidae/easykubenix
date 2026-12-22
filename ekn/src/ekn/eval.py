@@ -1705,7 +1705,7 @@ async def _refuse_unrealised(
     )
 
 
-async def push_closure_to_store(  # noqa: PLR0913 -- tracked complexity/arg-count debt, see TODO.md
+async def push_closure_to_store(  # noqa: PLR0913 -- tracked complexity/arg-count debt, nixidae/nixidae#2027
     paths: list[str],
     to: str,
     *,
