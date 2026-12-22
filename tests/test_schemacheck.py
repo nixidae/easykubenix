@@ -364,9 +364,9 @@ def test_a_cel_rule_uses_the_cidr_library(catalog: Catalog, cidrs: list[str], me
     ("rule", "reason"),
     [
         ("self.min == oldSelf.min", "oldSelf"),
-        ("quantity(self.min) > 0", "unsupported: quantity"),
-        ("quantity(string(self.min)).isGreaterThan(quantity('1'))", "unsupported: quantity"),
-        ("[self.min].all(m, string(m).lowerAscii() == '3')", "unsupported: lowerAscii"),
+        ("nope(self.min) && nada(self.min).x() == 4", "unsupported: nope"),
+        ("nope(self.min) || nada(self.min)", "unsupported: nope"),
+        ("[self.min].all(m, m.nope() == '3')", "unsupported: nope"),
     ],
 )
 def test_a_cel_rule_it_cannot_judge_is_skipped(catalog: Catalog, rule: str, reason: str) -> None:

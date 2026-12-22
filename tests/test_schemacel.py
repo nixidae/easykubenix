@@ -6,6 +6,8 @@ k8s.io/apiserver/pkg/cel/library/ip.go and cidr.go.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from celpy import celtypes
 from celpy.evaluation import CELEvalError
@@ -192,21 +194,29 @@ def test_contains_rejects_a_bad_string(rule: str) -> None:
 @pytest.mark.parametrize(
     ("rule", "reason"),
     [
-        ("quantity(self).isGreaterThan(quantity('1'))", "unsupported: quantity"),
-        ("isQuantity(self)", "unsupported: isQuantity"),
-        ("url(self).getHost() == 'a'", "unsupported: url"),
-        ("self.getHost() == 'a'", "unsupported: getHost"),
-        ("self.find('[0-9]+') == '1'", "unsupported: find"),
-        ("'%s'.format([self]) == 'a'", "unsupported: format"),
-        ("format.dns1123Label().validate(self).hasValue()", "unsupported: format.dns1123Label"),
-        ("self.validate('a').hasValue()", "unsupported: validate"),
-        ("sets.contains([1], [1])", "unsupported: sets.contains"),
-        ("[1].all(i, isSemver(string(i)))", "unsupported: isSemver"),
-        ("{'a': 1}.all(k, v, v > 0)", "unsupported: all with two variables"),
+        ("nope(1)", "nope"),
+        ("'a'.nope()", "nope"),
+        ("nope.f(1)", "nope.f"),
+        ("sets.nope([1], [1])", "sets.nope"),
+        ("other == 1", "other"),
+        ("[1].all(i, nope(i))", "nope"),
+        ("kubernetes.Quantity{}", "kubernetes.Quantity{}"),
+        ("1 +", "syntax"),
+        # The unknown name has no part in the result, but Kubernetes refuses the rule. nixidae/nixidae#1301.
+        ("nope(1) && nada(2).x() == 4", "nope"),
+        ("nope(1) || nada(2)", "nope"),
+        ("true || nope(1)", "nope"),
+        ("false && nope(1)", "nope"),
     ],
 )
-def test_an_unimplemented_library_call_is_unsupported(rule: str, reason: str) -> None:
-    assert run(rule) == Unsupported(reason)
+def test_an_unknown_name_is_unsupported(rule: str, reason: str) -> None:
+    assert run(rule) == Unsupported(f"unsupported: {reason}")
+
+
+def test_a_function_of_a_later_kubernetes_is_unsupported() -> None:
+    rule = "[1, 2].includes(2)"
+    assert CelChecker(minor=37).run(rule, {}) == TRUE
+    assert CelChecker(minor=36).run(rule, {}) == Unsupported("unsupported: includes")
 
 
 @pytest.mark.parametrize(
@@ -228,3 +238,20 @@ def test_not_equal_is_not_equal(rule: str, expected: celtypes.BoolType) -> None:
 
 def test_a_real_error_in_an_implemented_call_is_an_error() -> None:
     assert isinstance(run("['a'].all(c, cidr(c).prefixLength() > 0)"), CELEvalError)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'quantity("1e-2000000000").isInteger()',
+        'quantity("1e2000000000") == quantity("1")',
+        'quantity("1e2000000000").compareTo(quantity("1"))',
+        'quantity("1e2000000000").add(quantity("1"))',
+        'quantity("99999999999999999999e2000000000").isInteger()',
+        '{quantity("1e2000000000"): 1}.size()',
+    ],
+)
+def test_a_huge_exponent_costs_no_time(text: str) -> None:
+    started = time.monotonic()
+    CelChecker().run(text, {})
+    assert time.monotonic() - started < 5

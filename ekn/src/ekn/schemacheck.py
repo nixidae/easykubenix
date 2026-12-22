@@ -17,14 +17,14 @@ validation fails it.
 from __future__ import annotations
 
 import enum
-import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 import jsonschema_rs
 
-from ekn.schemacel import VALIDATIONS, CelChecker, CelResult
+from ekn.schemacel import CelChecker, CelResult, has_rules
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
@@ -45,6 +45,9 @@ _SCHEMA_MAP_KEYWORDS = frozenset({"properties", "patternProperties", "definition
 _DROPPED = frozenset({"description"})
 
 _RE2 = jsonschema_rs.RegexOptions()
+
+#: An API server's version, in the OpenAPI documents that it serves.
+_KUBERNETES_MINOR = re.compile(r"v1\.([0-9]+)")
 
 PRESERVE_UNKNOWN = "x-kubernetes-preserve-unknown-fields"
 OBJECT_META = "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta"
@@ -359,6 +362,10 @@ class Catalog:
     def add_openapi_v3(self, document: Mapping[str, Any], origin: Origin) -> None:
         """Every kind an OpenAPI v3 document defines, by its
         `x-kubernetes-group-version-kind`."""
+        info = cast("Mapping[str, Any]", document.get("info") or {})
+        minor = _KUBERNETES_MINOR.match(str(info.get("version", "")))
+        if info.get("title") == "Kubernetes" and minor:
+            self.cel.minor = int(minor[1])
         components = cast("Mapping[str, Any]", document.get("components") or {})
         schemas = cast("dict[str, Any]", components.get("schemas") or {})
         compiled = _Document({"definitions": to_json_schema({"definitions": schemas})["definitions"]})
@@ -383,7 +390,7 @@ class Catalog:
             if plural:
                 self.resources[gvk] = Resource(plural, spec.get("scope") != "Cluster")
             document = _Document({"definitions": {"root": to_json_schema(_with_object_fields(schema))}})
-            has_cel = VALIDATIONS in json.dumps(schema)
+            has_cel = has_rules(schema)
             self._put(gvk, _Entry(origin, document, "root", bare_metadata=True, crd_schema=schema, has_cel=has_cel))
 
     def add_schema(self, gvk: GroupVersionKind, schema: dict[str, Any], origin: Origin) -> None:
@@ -448,7 +455,7 @@ def check(objects: Iterable[Mapping[str, Any]], catalog: Catalog) -> Report:
         cel_schema = catalog.cel_schema(ref.gvk)
         if cel_schema is not None:
             failures = len(report.cel.failures)
-            catalog.cel.walk(cel_schema, strip_for_check(obj), "", report.cel)
+            catalog.cel.check(cel_schema, strip_for_check(obj), report.cel)
             report.violations.extend(
                 Violation(ref, failure.path, f"CEL: {failure.message}") for failure in report.cel.failures[failures:]
             )
