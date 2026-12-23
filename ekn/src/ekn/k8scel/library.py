@@ -352,15 +352,14 @@ MEMBER_FUNCTIONS: Final[dict[str, Any]] = {
     **{
         name: base_functions[name]
         for name in (
-            "contains",
-            "endsWith",
             "hasValue",
             "size",
-            "startsWith",
             "unwrapOpt",
             "value",
         )
     },
+    # celpy's also take bytes and lists.
+    **{name: overloads((str, str))(base_functions[name]) for name in ("contains", "endsWith", "startsWith")},
     **gotime.ACCESSORS,
     "add": quantity.add,
     "asApproximateFloat": quantity.as_approximate_float,

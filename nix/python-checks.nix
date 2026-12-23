@@ -3,6 +3,8 @@
   runCommand,
   eknDevEnv,
   ekn-celoracle,
+  # The conformance tests of the CEL specification: cel-python's `features/`.
+  celConformance,
   ruff,
   zuban,
 }:
@@ -51,12 +53,15 @@ in
       {
         nativeBuildInputs = [ eknDevEnv ];
         EKN_CELORACLE = lib.getExe ekn-celoracle;
+        EKN_CEL_CONFORMANCE = celConformance;
         src = lib.fileset.toSource {
           root = ../.;
           fileset = lib.fileset.unions [
             ../pytest.ini
             ../tests/cel
+            ../tests/celexpressions.py
             ../tests/celoracle.py
+            ../tests/test_celfuzz.py
             ../tests/test_celoracle.py
           ];
         };
@@ -65,7 +70,7 @@ in
         cp -r $src/. .
         chmod -R u+w .
         export HOME=$TMPDIR
-        python3 -m pytest tests/test_celoracle.py
+        python3 -m pytest tests/test_celoracle.py tests/test_celfuzz.py
         touch $out
       '';
 }

@@ -67,7 +67,6 @@ DIFFERENT: Final = {
             "dyn([dyn(1), 'a']) == [dyn(1), 2]",
             "dyn(1) in [dyn('a'), 1]",
             "dyn([1, dyn('a')])",
-            "dyn([1]).contains(1)",
             "'%s'.format([1, 2])",
             "dyn([1, [2, [3]]]).flatten()",
             "[dyn(1), 1.0, 1u, 'a'].distinct()",
@@ -79,7 +78,6 @@ DIFFERENT: Final = {
     ),
     "format.uri().validate('http://[::g]')": "the same refusal, without the detail of Go's address parser in its text",
     'quantity("1e1000100").compareTo(quantity("1"))': "ekn refuses to compute with more than a million zeros",
-    "1.": "Kubernetes' parser refuses a number that ends with a point; celpy's reads it",
     "{dyn(1): 1, dyn(1u): 2}": _KEYS,
     "{dyn(1.0): 1}[1]": _KEYS,
     "{[1]: 1}": "a list, a map and an optional are no key for Python; in Go such a key is never found",
@@ -119,6 +117,8 @@ def _agrees(text: str, verdict: Verdict, checker: CelChecker) -> bool:
             return judged and celoracle.encode(outcome) == verdict.value
         case "error":
             return isinstance(outcome, CELEvalError)
+        case "syntax":
+            return isinstance(outcome, Unsupported)
         case _:
             return isinstance(outcome, Unsupported | CELEvalError)
 

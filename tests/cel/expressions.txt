@@ -3,6 +3,30 @@
 # The completeness test reads from Kubernetes' type checker which overloads
 # and macros these lines use, so a new overload needs a line here.
 
+## literals
+'\a\b\f\n\r\t\v\\\?\"\'\`'
+'\x41\X41\101\u0041\U00000041\377'
+b'\x41\X41\101\377'
+'\d'
+'\1'
+'\400'
+'\899'
+'\ud800'
+'\U00110000'
+b'\400'
+b'\u0041'
+b'\U00000041'
+'a\'
+r'\d'
+br'é'
+1.
+1e400
+9223372036854775808
+-9223372036854775808
+18446744073709551616u
+true || '\d' == ''
+timestamp().getDayOfMonth()
+
 ## operators
 !true
 !false

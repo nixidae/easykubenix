@@ -57,6 +57,7 @@ profile = [
   "pyinstrument",
 ]
 test = [
+  "hypothesis",
   "pytest",
 ]
 # Stubs for `zuban mypy`, which bundles none for third-party packages.

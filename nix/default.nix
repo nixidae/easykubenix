@@ -317,10 +317,11 @@ let
   '';
 
   ekn-celoracle = pkgs.callPackage ../tools/celoracle/package.nix { };
+  celConformance = "${sources.cel-python}/features";
 
   pythonChecks = pkgs.callPackages ./python-checks.nix {
     inherit (root.passthru) eknDevEnv;
-    inherit ekn-celoracle;
+    inherit ekn-celoracle celConformance;
   };
 in
 {
@@ -345,7 +346,7 @@ in
   shell = pkgs.callPackage ./shell.nix {
     python = pkgs.python3;
     inherit (pkgs.python3Packages) sphinx myst-parser furo;
-    inherit ekn-celoracle;
+    inherit ekn-celoracle celConformance;
     inherit (root.passthru) eknDevEnv;
     inherit ((import sources.nixvenv { inherit pkgs; }).lib) nixvenv;
     inherit ((import sources.vivarium { inherit pkgs sources; }).packages) vivarium;

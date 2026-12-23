@@ -21,6 +21,7 @@ from celpy.evaluation import (
 )
 
 from ekn.k8scel.library import FUNCTIONS, GLOBAL_FUNCTIONS, MACROS, TYPES, declared
+from ekn.k8scel.literals import kubernetes_literal
 from ekn.k8scel.typed import Object
 from ekn.k8scel.values import cel_type, failure, type_name
 
@@ -175,6 +176,17 @@ class _Names:
             yield from self.undeclared(argument, bound)
 
 
+def _read_literals(tree: Tree) -> bool:
+    """Give each literal of *tree* the text that Kubernetes reads. False when its parser refuses one."""
+    for node in tree.iter_subtrees():
+        if node.data == "literal":
+            token = kubernetes_literal(cast("lark.Token", node.children[0]))
+            if token is None:
+                return False
+            node.children[0] = token
+    return True
+
+
 _ENVIRONMENT = celpy.Environment(runner_class=_Runner)
 
 
@@ -188,6 +200,8 @@ def compile_expression(text: str, variables: frozenset[str], *, minor: int) -> P
     try:
         tree = _ENVIRONMENT.compile(text)
     except CELParseError:
+        return "syntax"
+    if not _read_literals(tree):
         return "syntax"
     used = list(_Names(minor).undeclared(tree, frozenset()))
     for name, is_variable in used:

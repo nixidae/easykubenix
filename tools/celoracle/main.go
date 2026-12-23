@@ -3,9 +3,11 @@
 //
 //	ekn-celoracle dump 34 35 36 37   every function overload and macro, per minor version
 //	ekn-celoracle eval <cases.json   the value or the error of each case
+//	ekn-celoracle lines              the same, one case and one result per line
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	gojson "encoding/json"
@@ -48,11 +50,13 @@ type environ struct {
 
 // Case is an expression over `self`, or an object with its CRD schema.
 type Case struct {
-	Expression string         `json:"expression,omitempty"`
-	Minor      uint           `json:"minor,omitempty"`
-	Self       any            `json:"self,omitempty"`
-	Schema     map[string]any `json:"schema,omitempty"`
-	Object     any            `json:"object,omitempty"`
+	Expression string `json:"expression,omitempty"`
+	Minor      uint   `json:"minor,omitempty"`
+	// Unchecked evaluates without the type checker, as celpy does. Kubernetes never does.
+	Unchecked bool           `json:"unchecked,omitempty"`
+	Self      any            `json:"self,omitempty"`
+	Schema    map[string]any `json:"schema,omitempty"`
+	Object    any            `json:"object,omitempty"`
 	// Root marks Schema as a whole custom resource's.
 	Root bool `json:"root,omitempty"`
 }
@@ -68,7 +72,8 @@ type failure struct {
 }
 
 type result struct {
-	// Outcome is value, error, compile or panic for an expression, checked for an object.
+	// Outcome is value, error, syntax, compile or panic for an expression, checked for an object.
+	// The parser refuses a syntax case and the type checker a compile case.
 	Outcome string `json:"outcome"`
 	Value   *value `json:"value,omitempty"`
 	Message string `json:"message,omitempty"`
@@ -211,7 +216,15 @@ func expression(c Case, envs map[uint]*cel.Env) (r result) {
 		e = env(c.Minor)
 		envs[c.Minor] = e
 	}
-	ast, issues := e.Compile(c.Expression)
+	parsed, issues := e.Parse(c.Expression)
+	if issues.Err() != nil {
+		return result{Outcome: "syntax", Message: issues.Err().Error()}
+	}
+	if c.Unchecked {
+		evaluate(e, parsed, c.Self, &r)
+		return r
+	}
+	ast, issues := e.Check(parsed)
 	if issues.Err() != nil {
 		return result{Outcome: "compile", Message: issues.Err().Error()}
 	}
@@ -230,18 +243,22 @@ func expression(c Case, envs map[uint]*cel.Env) (r result) {
 		}
 	}
 	sort.Strings(r.Macros)
+	evaluate(e, ast, c.Self, &r)
+	return r
+}
+
+func evaluate(e *cel.Env, ast *cel.Ast, self any, r *result) {
 	program, err := e.Program(ast)
 	if err != nil {
 		r.Outcome, r.Message = "error", err.Error()
-		return r
+		return
 	}
-	v, _, err := program.Eval(map[string]any{"self": c.Self})
+	v, _, err := program.Eval(map[string]any{"self": self})
 	if err != nil {
 		r.Outcome, r.Message = "error", err.Error()
-		return r
+		return
 	}
 	r.Outcome, r.Value = "value", encode(v)
-	return r
 }
 
 func object(c Case) result {
@@ -267,12 +284,34 @@ func object(c Case) result {
 	return r
 }
 
+// lines answers each case before it reads the next one, for a caller that
+// chooses a case from the last answer.
+func lines() {
+	reader := bufio.NewReader(os.Stdin)
+	encoder := gojson.NewEncoder(os.Stdout)
+	encoder.SetEscapeHTML(false)
+	envs := map[uint]*cel.Env{}
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err == io.EOF {
+			return
+		}
+		must(err)
+		var c Case
+		must(json.Unmarshal(line, &c))
+		must(encoder.Encode(expression(c, envs)))
+	}
+}
+
 func main() {
 	if len(os.Args) < 2 {
-		must(fmt.Errorf("usage: ekn-celoracle dump MINOR... | eval"))
+		must(fmt.Errorf("usage: ekn-celoracle dump MINOR... | eval | lines"))
 	}
 	var out any
 	switch os.Args[1] {
+	case "lines":
+		lines()
+		return
 	case "dump":
 		out = dump(os.Args[2:])
 	case "eval":

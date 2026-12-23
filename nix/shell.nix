@@ -28,6 +28,8 @@
   vivarium,
   # Kubernetes' own CEL, which tests/test_celoracle.py compares ekn with.
   ekn-celoracle,
+  # The conformance tests of the CEL specification, for tests/test_celfuzz.py.
+  celConformance,
 }:
 let
   # Sphinx is only a command-line tool here. The docs are hand-written Markdown
@@ -45,6 +47,7 @@ let
 in
 mkShell {
   EKN_CELORACLE = lib.getExe ekn-celoracle;
+  EKN_CEL_CONFORMANCE = celConformance;
 
   # `docsEnv` gives `sphinx-build` alone, so `python3` and pytest come
   # from `eknDevEnv`, which holds `ekn` and huggorm.
