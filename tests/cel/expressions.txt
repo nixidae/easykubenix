@@ -1,0 +1,1250 @@
+# One CEL expression per line. tests/test_celoracle.py evaluates each with
+# Kubernetes' own CEL (tools/celoracle) and with ekn, and compares the values.
+# The completeness test reads from Kubernetes' type checker which overloads
+# and macros these lines use, so a new overload needs a line here.
+
+## operators
+!true
+!false
+-1
+-(1.5)
+-(-9223372036854775807 - 1)
+true && false
+true || false
+false || 1/0 == 0
+1/0 == 0 || true
+1/0 == 0 && false
+true && 1/0 == 0
+true ? 1 : 2
+false ? 1/0 : 2
+1 == 1
+1 != 2
+1 == 1.0
+dyn(1) == 1.0
+dyn(1) == 1u
+dyn(1u) == 1.0
+dyn(1) == 'a'
+dyn(1) != 'a'
+dyn(null) == 1
+dyn(1) == null
+dyn([1]) == null
+dyn({'a': 1}) == null
+dyn({'a': 1}) != null
+dyn([1]) != null
+dyn('a') == b'a'
+dyn(true) == 1
+dyn(false) == 0
+dyn(1) == true
+dyn([1]) == {1: 1}
+dyn([1, 2]) == [1.0, 2.0]
+dyn([dyn(1), 'a']) == [dyn(1), 2]
+[1, 2] == [1]
+[1, 2] == [2, 1]
+{'a': 1} == {'a': 1}
+{'a': 1} == {'a': 2}
+{'a': 1} == {'b': 1}
+dyn({'a': 1}) == {'a': 1.0}
+dyn({1: 'a'}) == {1u: 'a'}
+0.0/0.0 == 0.0/0.0
+0.0/0.0 != 0.0/0.0
+0.0 == -0.0
+timestamp('2026-01-01T00:00:00Z') == timestamp('2026-01-01T01:00:00+01:00')
+duration('60s') == duration('1m')
+dyn(duration('60s')) == 60
+type(1) == int
+type(1) == type(2)
+type(1) == type('a')
+type(type(1)) == type
+type(null) == null_type
+type([]) == list
+type({}) == map
+type(b'') == bytes
+type(1u) == uint
+type(1.0) == double
+type('') == string
+type(true) == bool
+type(timestamp('2026-01-01T00:00:00Z')) == google.protobuf.Timestamp
+type(duration('1s')) == google.protobuf.Duration
+type(1)
+type('a')
+1 + 2
+9223372036854775807 + 1
+1u + 2u
+18446744073709551615u + 1u
+1.5 + 2.5
+'a' + 'b'
+b'a' + b'b'
+[1] + [2]
+[] + [1]
+duration('1s') + duration('1m')
+duration('1s') + timestamp('2026-01-01T00:00:00Z')
+timestamp('2026-01-01T00:00:00Z') + duration('1h')
+timestamp('9999-12-31T23:59:59Z') + duration('1s')
+dyn(1) + 1.0
+dyn(1) + 1u
+dyn(1) + 'a'
+dyn('a') + 1
+dyn(true) + 1
+dyn(true) + true
+dyn(null) + 1
+1 - 2
+-9223372036854775807 - 2
+1u - 2u
+2u - 1u
+1.5 - 1.0
+duration('1m') - duration('1s')
+timestamp('2026-01-01T00:00:00Z') - duration('1h')
+timestamp('2026-01-01T00:00:00Z') - timestamp('2025-01-01T00:00:00Z')
+dyn(1) - 1.0
+dyn(true) - 1
+2 * 3
+9223372036854775807 * 2
+2u * 3u
+1.5 * 2.0
+dyn(2) * 1.5
+dyn('a') * 2
+dyn(true) * 2
+dyn([1]) * 2
+7 / 2
+-7 / 2
+1 / 0
+7u / 2u
+1u / 0u
+1.0 / 2.0
+1.0 / 0.0
+-1.0 / 0.0
+dyn(1) / 2.0
+dyn(true) / 1
+7 % 3
+-7 % 3
+7 % -3
+7u % 3u
+1 % 0
+dyn(7) % 2.0
+1 < 2
+1 < 1.5
+1.5 < 2
+1u < 2
+1 < 2u
+1u < 1.5
+1.5 < 2u
+1u < 2u
+1.0 < 2.0
+-1 < 0u
+9223372036854775807 < 9223372036854775808.0
+false < true
+'a' < 'b'
+b'a' < b'b'
+'é' < 'z'
+timestamp('2026-01-01T00:00:00Z') < timestamp('2026-01-02T00:00:00Z')
+duration('1s') < duration('1m')
+0.0/0.0 < 1.0
+0.0/0.0 < 1
+dyn(1) < 'a'
+dyn(true) < 1
+dyn(null) < 1
+dyn([1]) < [2]
+1 <= 1
+1 <= 1.0
+1.0 <= 1
+1u <= 1
+1 <= 1u
+1u <= 1.0
+1.0 <= 1u
+1u <= 1u
+1.0 <= 1.0
+false <= true
+'a' <= 'a'
+b'a' <= b'a'
+timestamp('2026-01-01T00:00:00Z') <= timestamp('2026-01-01T00:00:00Z')
+duration('1s') <= duration('1s')
+2 > 1
+2 > 1.5
+1.5 > 1
+2u > 1
+2 > 1u
+2u > 1.5
+1.5 > 1u
+2u > 1u
+2.0 > 1.0
+true > false
+'b' > 'a'
+b'b' > b'a'
+timestamp('2026-01-02T00:00:00Z') > timestamp('2026-01-01T00:00:00Z')
+duration('1m') > duration('1s')
+2 >= 1
+2 >= 1.5
+1.5 >= 1
+2u >= 1
+2 >= 1u
+2u >= 1.5
+1.5 >= 1u
+2u >= 1u
+2.0 >= 1.0
+true >= false
+'b' >= 'a'
+b'b' >= b'a'
+timestamp('2026-01-02T00:00:00Z') >= timestamp('2026-01-01T00:00:00Z')
+duration('1m') >= duration('1s')
+1 in [1, 2]
+3 in [1, 2]
+dyn(1) in ['a', 'b']
+dyn(1.0) in [1, 2]
+dyn(1) in [dyn('a'), 1]
+'a' in {'a': 1}
+'b' in {'a': 1}
+dyn(1) in {'a': 1}
+dyn(1u) in {1: 'a'}
+dyn(1.0) in {1: 'a'}
+1 in dyn('a')
+1 in dyn(null)
+[1, 2][0]
+[1, 2][2]
+[1, 2][-1]
+[1, 2][dyn(1.0)]
+[1, 2][dyn(1u)]
+[1, 2][dyn(0.5)]
+[1, 2][dyn('a')]
+{'a': 1}['a']
+{'a': 1}['b']
+{1: 'a'}[dyn(1.0)]
+{1: 'a'}[dyn(1u)]
+{'a': 1}.a
+{'a': 1}.b
+dyn(1).a
+dyn('a')[0]
+{'a': {'b': 2}}.a.b
+{'a': null}.a
+{'a': 1, 'a': 2}
+{dyn(1): 1, dyn(1u): 2}
+[1/0]
+{'a': 1/0}
+{'a': 1, 'b': 1/0}.a
+
+## literals
+r'\d'
+'\x41\u00e9\U0001F600\101'
+'\a\b\f\n\r\t\v\\\'\"\`\?'
+b'\x41\377é'
+"""a
+"""
+0x1F
+-0x1F
+0x1Fu
+1e3
+.5
+1.
+'''it's'''
+R"\n"
+b"\000"
+9223372036854775808
+18446744073709551616u
+
+{null: 'a'}[null]
+{1.5: 'a'}[1.5]
+{'a': 1, 'a': 2}
+{null: 1, null: 2}
+null in {null: 1}
+{timestamp(0): 1}
+{timestamp(0): 1}[timestamp(0)]
+timestamp(0) in {timestamp(0): 1}
+{timestamp(0): 1} == {timestamp(0): 1}
+{duration('1s'): 1}
+{int: 1}
+{quantity('1'): 1}
+{?b'a': optional.of(1)}
+{[1]: 1}
+{dyn(true): 1, dyn(1): 2}
+{dyn(1.0): 1}[1]
+1 in {dyn(1u): 1}
+{null: 1}.all(k, v, v == 1)
+{null: 1}.transformList(k, v, v)
+{1.5: 1}.transformMap(k, v, v + 1)
+'%s'.format([{null: 1}])
+
+## conversions
+bool(true)
+bool('true')
+bool('TRUE')
+bool('True')
+bool('t')
+bool('1')
+bool('0')
+bool('f')
+bool('False')
+bool('yes')
+bool('tRue')
+bytes(b'a')
+bytes('é')
+double(1.5)
+double(1)
+double(1u)
+double('1.5')
+double('1e3')
+double('NaN')
+double('inf')
+double('-Infinity')
+double('+1')
+double(' 1')
+double('1_0')
+double('0x1p-2')
+double('')
+double('abc')
+int(1.9)
+int(-1.9)
+int(1e99)
+int(0.0/0.0)
+int(9223372036854775807.0)
+int(duration('90s'))
+int(1)
+int('42')
+int('-42')
+int('+42')
+int(' 42')
+int('4_2')
+int('0x10')
+int('1.5')
+int('')
+int('9223372036854775808')
+int(timestamp('2026-01-01T00:00:01Z'))
+int(timestamp('1969-12-31T23:59:58.5Z'))
+int(1u)
+int(18446744073709551615u)
+int(dyn(true))
+int(dyn(null))
+uint(1.9)
+uint(-1.0)
+uint(-0.5)
+uint(1)
+uint(-1)
+uint('42')
+uint('-42')
+uint('0x10')
+uint(1u)
+uint(1e99)
+string(true)
+string(false)
+string(b'abc')
+string(b'\xff')
+string(1.0)
+string(1.5)
+string(1e100)
+string(1e20)
+string(1e21)
+string(1e-7)
+string(0.000001)
+string(123456789.0)
+string(-0.0)
+string(1.0/0.0)
+string(-1.0/0.0)
+string(0.0/0.0)
+string(0.1)
+string(duration('1h30m'))
+string(duration('1.5s'))
+string(duration('-1.5s'))
+string(duration('1ns'))
+string(duration('0s'))
+string(duration('100us'))
+string(1)
+string(-1)
+string('a')
+string(1u)
+string(timestamp('2026-01-01T00:00:00Z'))
+string(timestamp('2026-01-01T00:00:00.5Z'))
+string(timestamp('2026-01-01T00:00:00.123456789Z'))
+string(timestamp('2026-01-01T02:00:00+02:00'))
+string(ip('10.0.0.1'))
+string(cidr('10.0.0.0/8'))
+string(dyn(null))
+string(dyn([1]))
+string(dyn({}))
+string(dyn(type(1)))
+timestamp(0)
+timestamp(1767225600)
+timestamp('2026-01-01T00:00:00Z')
+timestamp(timestamp('2026-01-01T00:00:00Z'))
+timestamp('2026-01-01')
+timestamp('2026-01-01T00:00:00')
+timestamp('2026-01-01 00:00:00Z')
+timestamp('2026-02-30T00:00:00Z')
+timestamp('2026-01-01T24:00:00Z')
+timestamp('2026-01-01T00:00:00.123Z')
+timestamp('2026-01-01T00:00:00.123456789Z')
+timestamp('2026-01-01t00:00:00z')
+timestamp('0001-01-01T00:00:00Z')
+timestamp('0000-01-01T00:00:00Z')
+timestamp('')
+duration('1h')
+duration('1h2m3s4ms5us6ns')
+duration('-1.5h')
+duration('+1s')
+duration('1.5s')
+duration('.5s')
+duration('1.s')
+duration('.s')
+duration('0')
+duration('1')
+duration('')
+duration('1d')
+duration('1 s')
+duration('1s ')
+duration('1us')
+duration('1µs')
+duration('9223372036s')
+duration('9223372037s')
+duration(duration('1s'))
+dyn(1)
+dyn([1, dyn('a')])
+
+## strings
+size('')
+size('abc')
+size('é😀')
+'abc'.size()
+size(b'abc')
+b'é'.size()
+size([1, 2])
+[1, 2].size()
+size({'a': 1})
+{'a': 1}.size()
+size(dyn(null))
+size(dyn(1))
+dyn(null).size()
+'abc'.contains('b')
+'abc'.contains('')
+'abc'.contains('d')
+dyn([1]).contains(1)
+dyn('abc').contains(1)
+'abc'.startsWith('ab')
+'abc'.startsWith('b')
+dyn('abc').startsWith(1)
+dyn(null).startsWith('a')
+'abc'.endsWith('bc')
+'abc'.endsWith('b')
+dyn(1).endsWith('b')
+'abc'.matches('^a.c$')
+'abc'.matches('d')
+matches('abc', 'b')
+'abc'.matches('(')
+'abc'.matches('a(?=b)')
+'aBc'.matches('(?i)abc')
+'é'.matches('^.$')
+'a\nb'.matches('a.b')
+'a\n'.matches('a$')
+'abc'.matches(dyn(1))
+'abc'.find('b.')
+'abc'.find('d')
+'abc'.find('')
+'abc'.find('(')
+'123 abc 456'.findAll('[0-9]+')
+'123 abc 456'.findAll('[0-9]+', 1)
+'123 abc 456'.findAll('[0-9]+', 0)
+'123 abc 456'.findAll('[0-9]+', -1)
+'123 abc 456'.findAll('x')
+'abc'.findAll('')
+'a1b2'.findAll('([a-z])([0-9])')
+'aaa'.findAll('a*')
+'baaac'.findAll('a*')
+'éa'.findAll('')
+'abc'.findAll('(')
+'tacocat'.charAt(3)
+'tacocat'.charAt(7)
+'tacocat'.charAt(8)
+'tacocat'.charAt(-1)
+'é😀'.charAt(1)
+''.charAt(0)
+'hello mellow'.indexOf('ello')
+'hello mellow'.indexOf('jello')
+'hello mellow'.indexOf('')
+'hello mellow'.indexOf('ello', 2)
+'hello mellow'.indexOf('ello', 20)
+'hello mellow'.indexOf('ello', -1)
+'hello mellow'.indexOf('', 3)
+'hello mellow'.indexOf('', 12)
+'é😀a'.indexOf('a')
+''.indexOf('a')
+''.indexOf('')
+'hello mellow'.lastIndexOf('ello')
+'hello mellow'.lastIndexOf('jello')
+'hello mellow'.lastIndexOf('')
+'hello mellow'.lastIndexOf('ello', 6)
+'hello mellow'.lastIndexOf('ello', 7)
+'hello mellow'.lastIndexOf('ello', 11)
+'hello mellow'.lastIndexOf('ello', -1)
+'hello mellow'.lastIndexOf('ello', 12)
+'hello mellow'.lastIndexOf('ello', 13)
+'hello mellow'.lastIndexOf('', 4)
+'é😀aé'.lastIndexOf('é')
+['a', 'b'].join()
+['a', 'b'].join(', ')
+[].join()
+[].join('-')
+dyn(['a', dyn(1)]).join()
+'TacoCat'.lowerAscii()
+'TacoCÆt'.lowerAscii()
+'TacoCat'.upperAscii()
+'TacoCæt'.upperAscii()
+'hello hello'.replace('he', 'we')
+'hello hello'.replace('he', 'we', -1)
+'hello hello'.replace('he', 'we', 1)
+'hello hello'.replace('he', 'we', 0)
+'hello hello'.replace('', '_')
+'hello'.replace('', '_', 2)
+'hello'.replace('x', '_')
+'é😀'.replace('', '-')
+'hello hello hello'.split(' ')
+'hello hello hello'.split(' ', 0)
+'hello hello hello'.split(' ', 1)
+'hello hello hello'.split(' ', 2)
+'hello hello hello'.split(' ', -1)
+'hello'.split('')
+'hello'.split('', 2)
+'é😀'.split('')
+''.split(',')
+''.split('')
+'a,b,'.split(',')
+'tacocat'.substring(4)
+'tacocat'.substring(0, 4)
+'tacocat'.substring(7)
+'tacocat'.substring(8)
+'tacocat'.substring(-1)
+'tacocat'.substring(4, 4)
+'tacocat'.substring(4, 3)
+'tacocat'.substring(0, 8)
+'é😀a'.substring(1, 2)
+'  \t\n a \u0085\u00a0\u2028\u3000 '.trim()
+'\u180e\u200b\ufeffa'.trim()
+'\x1c\x1da'.trim()
+strings.quote('a"b\n\\é')
+strings.quote("first\nsecond")
+strings.quote('\a\b\f\r\t\v')
+strings.quote('')
+'%s %d %f'.format(['a', 1, 1.5])
+'%s'.format([1.5])
+'%s'.format([1.0])
+'%s'.format([1e100])
+'%s'.format([1e21])
+'%s'.format([0.0/0.0])
+'%s'.format([1.0/0.0])
+'%s'.format([true])
+'%s'.format([null])
+'%s'.format([b'abc'])
+'%s'.format([[1, 2]])
+'%s'.format([['a', 'b']])
+'%s'.format([[1.5, 2.0]])
+'%s'.format([{'b': 1, 'a': 2}])
+'%s'.format([{1: 'x', 0: 'y'}])
+'%s'.format([{true: 'x', false: 'y'}])
+'%s'.format([duration('90s')])
+'%s'.format([duration('1.5s')])
+'%s'.format([timestamp('2026-01-01T00:00:00Z')])
+'%s'.format([type(1)])
+'%s'.format([1u])
+'%s'.format([dyn([dyn(1), 'a', null, [true]])])
+'%%'.format([])
+'%d'.format([1u])
+'%d'.format([1.5])
+'%d'.format(['a'])
+'%d'.format([1.0/0.0])
+'%.2f'.format([1.005])
+'%.0f'.format([2.5])
+'%f'.format([1])
+'%.3f'.format([1u])
+'%f'.format([1.0/0.0])
+'%f'.format([-1.0/0.0])
+'%f'.format([0.0/0.0])
+'%f'.format(['a'])
+'%e'.format([1052.032911275])
+'%.3e'.format([1052.032911275])
+'%e'.format([0.0/0.0])
+'%b'.format([5])
+'%b'.format([-5])
+'%b'.format([5u])
+'%b'.format([true])
+'%b'.format([false])
+'%b'.format(['a'])
+'%x'.format([30])
+'%X'.format([30])
+'%x'.format([-30])
+'%x'.format(['hello'])
+'%X'.format(['hello'])
+'%x'.format([b'hello'])
+'%x'.format([30u])
+'%x'.format([1.5])
+'%o'.format([8])
+'%o'.format([-8])
+'%o'.format([8u])
+'%o'.format(['a'])
+'%s'.format([])
+'%s'.format([1, 2])
+'%z'.format([1])
+'%'.format([1])
+'%.f'.format([1.5])
+'%.2d'.format([1])
+'%s'.format([ip('10.0.0.1')])
+
+'hello'.indexOf('', 5)
+'hello'.indexOf('', 6)
+'hello'.indexOf('o', 5)
+'hello'.lastIndexOf('', 5)
+'hello'.lastIndexOf('', 6)
+'hello'.lastIndexOf('o', 5)
+'hello'.lastIndexOf('l', 4)
+'hello'.lastIndexOf('', -1)
+
+## lists
+[3, 1, 2].min()
+[3u, 1u].min()
+[1.5, 0.5].min()
+['b', 'a'].min()
+[b'b', b'a'].min()
+[true, false].min()
+[duration('1m'), duration('1s')].min()
+[timestamp('2026-01-02T00:00:00Z'), timestamp('2026-01-01T00:00:00Z')].min()
+[].min()
+[dyn(1), dyn('a')].min()
+[3, 1, 2].max()
+[3u, 1u].max()
+[1.5, 0.5].max()
+['b', 'a'].max()
+[b'b', b'a'].max()
+[true, false].max()
+[duration('1m'), duration('1s')].max()
+[timestamp('2026-01-02T00:00:00Z'), timestamp('2026-01-01T00:00:00Z')].max()
+[].max()
+[1, 2, 2].isSorted()
+[2, 1].isSorted()
+[1u, 2u].isSorted()
+[2.0, 1.0].isSorted()
+['a', 'b'].isSorted()
+[b'b', b'a'].isSorted()
+[false, true].isSorted()
+[duration('1s'), duration('1m')].isSorted()
+[timestamp('2026-01-02T00:00:00Z'), timestamp('2026-01-01T00:00:00Z')].isSorted()
+[].isSorted()
+[1, 2, 3].sum()
+[1u, 2u].sum()
+[1.5, 2.5].sum()
+[duration('1s'), duration('1m')].sum()
+[].sum()
+[9223372036854775807, 1].sum()
+dyn(['a']).sum()
+[1, 2, 1].indexOf(1)
+[1, 2, 1].indexOf(3)
+['a'].indexOf('a')
+[1, 2, 1].lastIndexOf(1)
+[1, 2, 1].lastIndexOf(3)
+[1, 2].includes(2)
+[1, 2].includes(3)
+[].includes(1)
+[1, 2].includes(2.0)
+['a'].includes(1)
+dyn('abc').includes('a')
+[1, 2, 3, 4].slice(1, 3)
+[1, 2, 3, 4].slice(0, 4)
+[1, 2, 3, 4].slice(2, 2)
+[1, 2, 3, 4].slice(3, 1)
+[1, 2, 3, 4].slice(0, 5)
+[1, 2, 3, 4].slice(-1, 2)
+[1, 2, 3, 4].slice(1, -1)
+[[1], [2, 3], []].flatten()
+[[[1]], [[2]]].flatten()
+[[[1]], [[2]]].flatten(2)
+[[[1]], [[2]]].flatten(1)
+[[1]].flatten(0)
+[[1]].flatten(-1)
+dyn([1, [2, [3]]]).flatten()
+[].flatten()
+[1, 2, 2, 3, 1].distinct()
+['a', 'b', 'a'].distinct()
+[dyn(1), 1.0, 1u, 'a'].distinct()
+[[1], [1], [2]].distinct()
+[{'a': 1}, {'a': 1}].distinct()
+[].distinct()
+[1, 2, 3].reverse()
+['a', 'b'].reverse()
+[].reverse()
+[3, 1, 2].sort()
+[3u, 1u].sort()
+[1.5, 0.5].sort()
+['b', 'a'].sort()
+[b'b', b'a'].sort()
+[true, false].sort()
+[duration('1m'), duration('1s')].sort()
+[timestamp('2026-01-02T00:00:00Z'), timestamp('2026-01-01T00:00:00Z')].sort()
+[].sort()
+dyn([1, 'a']).sort()
+dyn([[1], [2]]).sort()
+[3, 1, 2].sortBy(e, -e)
+['bb', 'a'].sortBy(e, size(e))
+[{'n': 2}, {'n': 1}].sortBy(e, e.n)
+[1, 2, 3].sortBy(e, 0)
+[2, 1].sortBy(e, uint(e))
+[2, 1].sortBy(e, string(e))
+[2, 1].sortBy(e, double(e))
+[2, 1].sortBy(e, bytes(string(e)))
+[2, 1].sortBy(e, e == 2)
+[2, 1].sortBy(e, duration(string(e) + 's'))
+[2, 1].sortBy(e, timestamp(e))
+[].sortBy(e, e)
+[2, 1].sortBy(e, dyn([e]))
+[1, 2].first()
+[].first()
+[1, 2].last()
+[].last()
+lists.range(3)
+lists.range(0)
+lists.range(-1)
+sets.contains([1, 2, 3], [1, 3])
+sets.contains([1], [1, 2])
+sets.contains([], [])
+sets.contains([1, 2], [1.0, 2u])
+sets.contains(dyn([1]), dyn(['a']))
+sets.equivalent([1, 2, 2], [2, 1])
+sets.equivalent([1, 2], [1])
+sets.equivalent([], [])
+sets.intersects([1, 2], [2, 3])
+sets.intersects([1], [2])
+sets.intersects([], [])
+
+## macros
+[1, 2].all(x, x > 0)
+[1, 2].all(x, x > 1)
+[].all(x, x > 0)
+[0, 1].all(x, 1/x == 5)
+[1, 0].all(x, 1/x == 1)
+[dyn(1), 'a'].all(x, x > 0)
+[dyn('a'), 0].all(x, x > 0)
+{'a': 1, 'b': 2}.all(k, k < 'c')
+[1, 2].all(i, v, v == i + 1)
+[1, 2].all(i, v, v > 1)
+{'a': 1}.all(k, v, k == 'a' && v == 1)
+[1, 2].all(x, dyn(x))
+[1, 2].exists(x, x > 1)
+[1, 2].exists(x, x > 2)
+[].exists(x, x > 2)
+[0, 1].exists(x, 1/x == 1)
+[0, 1].exists(x, 1/x == 5)
+{'a': 1}.exists(k, k == 'a')
+[1, 2].exists(i, v, i == 1 && v == 2)
+{'a': 1}.exists(k, v, v == 2)
+[1, 2].exists_one(x, x > 1)
+[1, 2].exists_one(x, x > 0)
+[0, 1].exists_one(x, 1/x == 1)
+[1, 2].exists_one(i, v, v > i)
+[1, 2].exists_one(i, v, i == 0)
+[1, 2].existsOne(i, v, i == 0)
+{'a': 1}.existsOne(k, v, v == 1)
+[1, 2, 3].filter(x, x > 1)
+[1, 2, 3].filter(x, x > 5)
+[1, 2, 3].filter(x, dyn(x))
+[0, 1].filter(x, 1/x == 1)
+{'a': 1, 'b': 2}.filter(k, k == 'b')
+[1, 2].map(x, x * 2)
+[0].map(x, 1/x)
+{'a': 1}.map(k, k + 'b')
+[1, 2, 3].map(x, x > 1, x * 2)
+[1, 2, 3].map(x, x > 5, x)
+[1, 0].map(x, 1/x == 1, x)
+[1, 2].map(x, [3, 4].map(y, x * y))
+[1, 2].map(x, [x].map(x, x + 1))
+[1].map(_x, _x)
+dyn(null).all(x, true)
+dyn(null).map(x, x)
+dyn(1).exists(x, true)
+dyn('abc').map(x, x)
+[1, 2, 3].transformList(i, v, i * v)
+[1, 2, 3].transformList(i, v, i > 0, v)
+{'a': 1}.transformList(k, v, k)
+{'a': 1, 'b': 2}.transformList(k, v, v > 1, v)
+[1, 2].transformMap(i, v, v * 2)
+[1, 2].transformMap(i, v, i > 0, v)
+{'a': 1}.transformMap(k, v, v + 1)
+{'a': 1, 'b': 2}.transformMap(k, v, k == 'b', v)
+{'a': 'b'}.transformMapEntry(k, v, {v: k})
+{'a': 'b', 'c': 'd'}.transformMapEntry(k, v, k == 'a', {v: k})
+{'a': 'x', 'b': 'x'}.transformMapEntry(k, v, {v: k})
+{'a': 'x'}.transformMapEntry(k, v, dyn(1))
+[1].transformMapEntry(i, v, {'a': i, 'b': v})
+has({'a': 1}.a)
+has({'a': 1}.b)
+has({'a': {}}.a.b)
+has({'a': {}}.b.c)
+has({'a': null}.a)
+has(dyn(1).a)
+has(dyn(null).a)
+has({'a': 1/0}.a)
+
+## optionals
+optional.of(1)
+optional.of(null)
+optional.none()
+optional.ofNonZeroValue(0)
+optional.ofNonZeroValue(1)
+optional.ofNonZeroValue('')
+optional.ofNonZeroValue([])
+optional.ofNonZeroValue({})
+optional.ofNonZeroValue(null)
+optional.ofNonZeroValue(false)
+optional.ofNonZeroValue(0.0)
+optional.ofNonZeroValue(0u)
+optional.ofNonZeroValue(b'')
+optional.ofNonZeroValue(duration('0s'))
+optional.ofNonZeroValue(timestamp(0))
+optional.ofNonZeroValue([0])
+optional.of(1).hasValue()
+optional.none().hasValue()
+optional.of(1).value()
+optional.none().value()
+optional.of(1).orValue(2)
+optional.none().orValue(2)
+optional.of(1).orValue(1/0)
+optional.none().orValue(1/0)
+optional.of(1).or(optional.of(2))
+optional.none().or(optional.of(2))
+optional.none().or(optional.none())
+optional.of(1).or(optional.of(1/0))
+optional.of(1).optMap(x, x + 1)
+optional.none().optMap(x, x + 1)
+optional.of(1).optFlatMap(x, optional.of(x + 1))
+optional.of(1).optFlatMap(x, optional.none())
+optional.none().optFlatMap(x, optional.of(x))
+optional.of(1).optFlatMap(x, dyn(x))
+optional.unwrap([optional.of(1), optional.none()])
+[optional.of(1), optional.none()].unwrapOpt()
+optional.of(1) == optional.of(1)
+optional.of(1) == optional.none()
+optional.none() == optional.none()
+dyn(optional.of(1)) == 1
+type(optional.of(1))
+type(optional.none()) == optional_type
+{'a': 1}.?a
+{'a': 1}.?b
+{'a': {'b': 1}}.?a.b
+{'a': {'b': 1}}.?a.c
+{'a': {'b': 1}}.?a.?c
+{'a': {'b': 1}}.?x.b
+{'a': [1]}.?a[0]
+{'a': [1]}.?a[1]
+{'a': [1]}.?a[?1]
+{'a': [1]}.?a[?0]
+{'a': [1]}.?b[0]
+{'a': {'b': 1}}.?a['b']
+{'a': {'b': 1}}.?a[?'b']
+{'a': 1}[?'a']
+{'a': 1}[?'b']
+[1, 2][?0]
+[1, 2][?5]
+[1, 2][?-1]
+[1, 2][?dyn('a')]
+dyn(1).?a
+dyn(null).?a
+{?'a': optional.of(1), ?'b': optional.none()}
+{'c': 3, ?'a': optional.of(1)}
+{?'a': dyn(1)}
+[?optional.of(1), ?optional.none(), 3]
+[?dyn(1)]
+has({'a': {'b': 1}}.?a.b)
+has({'a': {'b': 1}}.?a.c)
+has({'a': {'b': 1}}.?x.c)
+optional.of({'a': 1}).a
+optional.of([1])[0]
+optional.none().a
+optional.of(1).or(1)
+dyn(1).orValue(1)
+dyn(1).hasValue()
+
+## timestamps and durations
+timestamp('2026-02-03T04:05:06.789Z').getFullYear()
+timestamp('2026-02-03T04:05:06.789Z').getMonth()
+timestamp('2026-02-03T04:05:06.789Z').getDate()
+timestamp('2026-02-03T04:05:06.789Z').getDayOfMonth()
+timestamp('2026-02-03T04:05:06.789Z').getDayOfWeek()
+timestamp('2026-02-03T04:05:06.789Z').getDayOfYear()
+timestamp('2026-02-03T04:05:06.789Z').getHours()
+timestamp('2026-02-03T04:05:06.789Z').getMinutes()
+timestamp('2026-02-03T04:05:06.789Z').getSeconds()
+timestamp('2026-02-03T04:05:06.789Z').getMilliseconds()
+timestamp('2026-01-01T00:00:00Z').getFullYear('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getMonth('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getDate('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getDayOfMonth('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getDayOfWeek('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getDayOfYear('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getHours('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getMinutes('Asia/Kolkata')
+timestamp('2026-01-01T00:00:00Z').getSeconds('America/New_York')
+timestamp('2026-01-01T00:00:00.5Z').getMilliseconds('America/New_York')
+timestamp('2026-01-01T00:00:00Z').getHours('+02:00')
+timestamp('2026-01-01T00:00:00Z').getHours('-02:30')
+timestamp('2026-01-01T00:00:00Z').getMinutes('-02:30')
+timestamp('2026-01-01T00:00:00Z').getHours('02:00')
+timestamp('2026-01-01T00:00:00Z').getHours('UTC')
+timestamp('2026-01-01T00:00:00Z').getHours('')
+timestamp('2026-01-01T00:00:00Z').getHours('Nope/Nope')
+timestamp('2026-01-01T00:00:00Z').getHours('est')
+timestamp('2026-01-01T00:00:00Z').getHours('EST')
+timestamp('2026-01-01T00:00:00Z').getHours('Local')
+timestamp('2026-01-01T00:00:00Z').getHours('+99:00')
+duration('90m').getHours()
+duration('-90m').getHours()
+duration('90s').getMinutes()
+duration('90s').getSeconds()
+duration('1.5s').getSeconds()
+duration('1.234s').getMilliseconds()
+duration('1h').getMilliseconds()
+dyn(duration('1h')).getHours('UTC')
+dyn(1).getHours()
+
+timestamp('2026-01-01T00:00:00Z').getHours('+24:00')
+timestamp('2026-01-01T00:00:00Z').getHours('-99:59')
+timestamp('2026-01-01T00:00:00Z').getHours('+99:99')
+timestamp('2026-01-01T00:00:00Z').getHours('99:00')
+timestamp('2026-01-01T00:00:00Z').getHours('1:00')
+timestamp('2026-01-01T00:00:00Z').getHours('+1:0')
+timestamp('2026-01-01T00:00:00Z').getHours('+01:-30')
+timestamp('2026-01-01T00:00:00Z').getHours('')
+timestamp('2026-01-01T00:00:00Z').getHours('utc')
+timestamp('2026-01-01T00:00:00Z').getHours('../UTC')
+timestamp('2026-01-01T00:00:00Z').getHours(':00')
+timestamp('2026-01-01T00:00:00Z').getHours('01:')
+timestamp('2026-01-01T00:00:00Z').getHours('01:00:00')
+timestamp('2026-01-01T00:00:00Z').getHours('Europe')
+timestamp('9999-07-01T00:00:00Z').getHours('Europe/Stockholm')
+timestamp('0001-01-01T00:00:00Z').getFullYear('-01:00')
+timestamp('9999-12-31T23:59:59Z').getFullYear('+01:00')
+timestamp('9999-12-31T23:59:59Z').getDayOfWeek('+01:00')
+timestamp('0001-01-01T00:00:00Z').getDayOfYear('-01:00')
+timestamp('2026-01-01T02:00:00+02:00').getHours()
+string(timestamp('2026-01-01T02:00:00+02:00') + duration('1h'))
+string(timestamp('2026-01-01T02:00:00-00:00'))
+string(timestamp('2026-01-01T02:00:00+24:60'))
+string(timestamp(timestamp('2026-01-01T02:00:00+02:00')))
+timestamp('2026-01-01T02:00:00+02:00') == timestamp('2026-01-01T00:00:00Z')
+timestamp('9999-12-31T23:59:59+02:00') + duration('1h')
+timestamp('2026-01-01T23:59:60Z')
+'%s'.format([timestamp('2026-01-01T02:00:00+02:00')])
+'%s'.format([[timestamp('2026-01-01T02:00:00+02:00')]])
+
+## IP and CIDR
+ip('10.0.0.1')
+ip('::1')
+ip('2001:DB8::1')
+ip('10.0.0.256')
+ip('fe80::1%eth0')
+ip('::ffff:1.2.3.4')
+isIP('10.0.0.1')
+isIP('a')
+isIP(dyn(1))
+ip.isCanonical('2001:db8::1')
+ip.isCanonical('2001:DB8::1')
+ip.isCanonical('x')
+ip('10.0.0.1').family()
+ip('::1').family()
+ip('0.0.0.0').isUnspecified()
+ip('127.0.0.1').isLoopback()
+ip('224.0.0.1').isLinkLocalMulticast()
+ip('169.254.0.1').isLinkLocalUnicast()
+ip('10.0.0.1').isGlobalUnicast()
+ip('10.0.0.1') == ip('10.0.0.1')
+dyn(ip('10.0.0.1')) == '10.0.0.1'
+type(ip('10.0.0.1')) == net.IP
+type(cidr('10.0.0.0/8')) == net.CIDR
+cidr('10.0.0.1/8')
+cidr('10.0.0.0/33')
+cidr('10.0.0.0')
+isCIDR('10.0.0.0/8')
+isCIDR('10.0.0.0')
+cidr('10.0.0.1/8').ip()
+cidr('10.0.0.1/8').masked()
+cidr('10.0.0.1/8').prefixLength()
+cidr('10.0.0.0/8').containsIP('10.1.1.1')
+cidr('10.0.0.0/8').containsIP('x')
+cidr('10.0.0.0/8').containsIP(ip('11.1.1.1'))
+cidr('10.0.0.0/8').containsCIDR('10.1.0.0/16')
+cidr('10.0.0.0/8').containsCIDR(cidr('0.0.0.0/0'))
+cidr('10.0.0.0/8').containsCIDR('x')
+cidr('10.0.0.0/8') == cidr('10.0.0.1/8')
+
+## URLs
+url('https://user:pw@example.com:80/a%20b/c?k1=a&k2=b&k2=c#f')
+url('https://example.com:80/').getScheme()
+url('/path').getScheme()
+url('https://example.com:80/').getHost()
+url('https://example.com/').getHost()
+url('https://[::1]:80/').getHost()
+url('/path').getHost()
+url('https://example.com:80/').getHostname()
+url('https://[::1]:80/').getHostname()
+url('https://example.com:80/').getPort()
+url('https://example.com/').getPort()
+url('https://example.com/with space/').getEscapedPath()
+url('https://example.com/a%2Fb').getEscapedPath()
+url('https://example.com').getEscapedPath()
+url('https://example.com/path?k1=a&k2=b&k2=c').getQuery()
+url('https://example.com/path?key with spaces=value with spaces').getQuery()
+url('https://example.com/path?').getQuery()
+url('https://example.com/path').getQuery()
+url('https://example.com/path?a;b=1&c=%zz&d').getQuery()
+url('../relative-path')
+url('')
+url('https://a:b:c/')
+url('https://example.com:abc/')
+url('https://exa mple.com/')
+url('https://example.com/%zz')
+url('HTTPS://EXAMPLE.com/')
+url('mailto:a@b')
+isURL('https://example.com/')
+isURL('/path')
+isURL('path')
+isURL('https://a:b:c/')
+isURL('')
+isURL('https://example.com/\x7f')
+url('https://a/') == url('https://a/')
+url('https://a/') == url('https://b/')
+type(url('https://a/')) == kubernetes.URL
+
+## quantities
+quantity('1')
+quantity('1.5Gi')
+quantity('100m')
+quantity('1e3')
+quantity('1E3')
+quantity('1E')
+quantity('1k')
+quantity('1K')
+quantity('0.5n')
+quantity('0.1n')
+quantity('-1')
+quantity('+1')
+quantity('.5')
+quantity('1.')
+quantity('')
+quantity(' 1')
+quantity('1 ')
+quantity('a')
+quantity('1ki')
+quantity('9223372036854775808')
+quantity('1e100')
+quantity('100Ei')
+isQuantity('1.3Gi')
+isQuantity('20Mi')
+isQuantity('200K')
+isQuantity('Three')
+isQuantity('Mi')
+isQuantity('1u')
+quantity('50000000G').isInteger()
+quantity('50k').isInteger()
+quantity('1.5').isInteger()
+quantity('9999999999999999999999999999999999999G').isInteger()
+quantity('50k').asInteger()
+quantity('1.5').asInteger()
+quantity('9999999999999999999999999999999999999G').asInteger()
+quantity('-50k').asInteger()
+quantity('50.703k').asApproximateFloat()
+quantity('100m').asApproximateFloat()
+quantity('1Gi').asApproximateFloat()
+sign(quantity('0'))
+sign(quantity('50k'))
+sign(quantity('-1'))
+quantity('1').sign()
+quantity('50k').add(quantity('20k'))
+quantity('50k').add(20)
+quantity('50k').sub(quantity('20k'))
+quantity('50k').sub(20000)
+quantity('1Ki').add(quantity('1m'))
+quantity('200M').isGreaterThan(quantity('200Mi'))
+quantity('200M').isLessThan(quantity('200Mi'))
+quantity('200M').compareTo(quantity('200M'))
+quantity('200M').compareTo(quantity('0.2G'))
+quantity('200M').compareTo(quantity('1G'))
+quantity('200M').compareTo(quantity('1k'))
+quantity('200M') == quantity('0.2G')
+quantity('1') == quantity('2')
+dyn(quantity('1')) == 1
+type(quantity('1')) == kubernetes.Quantity
+
+## semver
+semver('1.2.3')
+semver('1.2.3-alpha.1+build.5')
+semver('v1.2.3')
+semver('v1.2.3', true)
+semver('v1.0', true)
+semver('1.0', true)
+semver('1', true)
+semver('01.01.01', true)
+semver('01.02.03')
+semver('1.2')
+semver('1.2.3-01')
+semver('1.2.3-')
+semver('1.2.3+')
+semver('1.2.3.4', true)
+semver('')
+semver('', true)
+semver('1.0-alpha', true)
+semver(' 1.2.3', true)
+semver('1.2.3', false)
+isSemver('1.2.3')
+isSemver('v1.2')
+isSemver('v1.2', true)
+isSemver('hello')
+isSemver('200K')
+semver('1.2.3').major()
+semver('1.2.3').minor()
+semver('1.2.3').patch()
+semver('1.2.3').isLessThan(semver('1.2.4'))
+semver('1.2.3-alpha').isLessThan(semver('1.2.3'))
+semver('1.2.3-alpha.2').isLessThan(semver('1.2.3-alpha.10'))
+semver('1.2.3-1').isLessThan(semver('1.2.3-a'))
+semver('1.2.3-a').isLessThan(semver('1.2.3-a.b'))
+semver('1.2.3').isGreaterThan(semver('1.2.2'))
+semver('1.2.3').compareTo(semver('1.2.3'))
+semver('1.2.3').compareTo(semver('2.0.0'))
+semver('1.2.3').compareTo(semver('0.1.2'))
+semver('1.2.3+a').compareTo(semver('1.2.3+b'))
+semver('1.2.3') == semver('1.2.3')
+semver('1.2.3+a') == semver('1.2.3+b')
+type(semver('1.2.3')) == kubernetes.Semver
+
+## formats
+format.named('dns1123Label')
+format.named('nope')
+format.named('dns1123Label').value().validate('a')
+format.dns1123Label().validate('my-label')
+format.dns1123Label().validate('contains a space')
+format.dns1123Label().validate('')
+format.dns1123Label().validate('aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeeffffffffffgggg')
+format.dns1123Label().validate('-A')
+format.dns1123Subdomain().validate('apiextensions.k8s.io')
+format.dns1123Subdomain().validate('a..b')
+format.dns1035Label().validate('my-label')
+format.dns1035Label().validate('1a')
+format.qualifiedName().validate('apiextensions.k8s.io/v1beta1')
+format.qualifiedName().validate('a/b/c')
+format.qualifiedName().validate('/b')
+format.qualifiedName().validate('a/')
+format.qualifiedName().validate('')
+format.dns1123LabelPrefix().validate('my-label-prefix-')
+format.dns1123LabelPrefix().validate('-a')
+format.dns1123SubdomainPrefix().validate('mysubdomain.prefix.-')
+format.dns1123SubdomainPrefix().validate('a.b-')
+format.dns1035LabelPrefix().validate('my-label-prefix-')
+format.dns1035LabelPrefix().validate('1-')
+format.labelValue().validate('my-cool-label-Value')
+format.labelValue().validate('')
+format.labelValue().validate('-a')
+format.uri().validate('http://example.com')
+format.uri().validate('no-protocol')
+format.uri().validate('')
+format.uuid().validate('123e4567-e89b-12d3-a456-426614174000')
+format.uuid().validate('not-a-uuid')
+format.uuid().validate('123E4567E89B12D3A456426614174000')
+format.byte().validate('aGVsbG8=')
+format.byte().validate('aGVsbG8')
+format.byte().validate('not base64')
+format.byte().validate('')
+format.date().validate('2021-01-01')
+format.date().validate('2021-1-1')
+format.date().validate('2021-02-30')
+format.datetime().validate('2021-01-01T00:00:00Z')
+format.datetime().validate('2021-01-01')
+format.datetime().validate('2021-01-01T00:00:00')
+format.datetime().validate('')
+format.dns1123Label() == format.dns1123Label()
+format.dns1123Label() == format.dns1035Label()
+
+## syntax and names
+nope
+nope(1)
+'a'.nope()
+1 +
+1 ? 2 : 3
+dyn(1) ? 2 : 3
+!dyn(1)
+-dyn('a')
+-dyn(true)
+dyn(1) && true
+dyn(1) && false
+dyn(1) || true
+// a comment
+1 // a comment
+[1, 2,]
+{'a': 1,}
+{}
+[]
+{1.5: 'a'}
+{null: 'a'}
+{b'a': 1}
+{true: 1}[true]
+.dyn(1)
+size(1, 2)
+'a'.size(1)
+cel.bind(x, 1, x == 1)
+math.greatest(1, 2)
+base64.encode(b'a')
+'gums'.reverse()
+[1, 2].reduce(r, i, 0, r + i)
+
+# What a comparison of random expressions found.
+quantity("00.662992Gi").asApproximateFloat()
+quantity("28.851Gi").asApproximateFloat()
+quantity("+9265379306240792977P").asApproximateFloat()
+quantity("1n").asApproximateFloat()
+quantity("1e-3").asApproximateFloat()
+quantity("1e40").asApproximateFloat()
+quantity("+E-8").add(quantity(".3T")).isInteger()
+quantity("0.00").add(quantity("5"))
+quantity("5").sub(quantity("0.00")).isInteger()
+quantity("n").sub(quantity("85T")).asInteger()
+quantity("1e2000000000").isInteger()
+quantity("1e1000100").compareTo(quantity("1"))
+{quantity("1k"): 1} == {quantity("1k"): 1}
+{ip("::1"): 1} == {ip("::1"): 1}
+{cidr("::1/128"): 1} == {cidr("::1/128"): 1}
+{url("http://a"): 1} == {url("http://a"): 1}
+{semver("1.2.3"): 1} == {semver("1.2.3"): 1}
+cidr("::1/128") in {cidr("::1/128"): 1}
+dyn(semver("1.2.3")) in {"a": 1}
+dyn(quantity("1")) in {1: 1}
+quantity("1k") in {quantity("1k"): 1}
+ip("::1") in {ip("::1"): 1}
+[quantity("1k")].map(q, q in {q: 1})
+{duration("1s"): 1} == {duration("1s"): 1}
+[quantity("1k")].map(q, {q: 1} == {q: 1})
+format.qualifiedName().validate("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+format.labelValue().validate("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+format.dns1123Label().validate("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+format.qualifiedName().validate("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/b")
+format.dns1123Subdomain().validate("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+string(duration("+29.8ms47512768930220.5979µs"))
+duration("47512768930220.5979µs")
+duration("0.99999999999999999999s")
+string(duration("2562047h47m16.854775807s"))
+string(duration("-0.000000001s"))
+'%s'.format([duration("47512768.960020597s")])
+"%.12f".format([-0.0])
+"%.0f".format([-0.0])
+"%.1f".format([-0.01])
+"%e".format([-0.0])
+"%s".format([[-0.0]])
+"a".matches(dyn("("))
+format.uri().validate('http://[1%25a]')
+format.uri().validate('http://[::g]')
+-dyn(duration('1s'))
+-dyn(duration('-9223372036854775808ns'))
+[dyn(ip('::1')), dyn(semver('1.2.3'))] == [dyn(semver('1.2.3')), dyn(url('/x'))]
+[dyn(ip('::1')), dyn(1)] == [dyn(1), dyn(2)]
+{'a': dyn(ip('::1'))} == {'a': dyn(1)}
+dyn(b'a') == dyn(url('http://a'))
+dyn(url('http://a')) == dyn(b'a')
+dyn(url('http://a')) != dyn(b'a')
+dyn(null) in {dyn(quantity('1n')): 1}
+{dyn(quantity('1n')): 1} == {dyn(format.uuid()): 1}
+[dyn(cidr('::1/128')), dyn(url('http://a')), dyn(cidr('::1/128'))].distinct().size()
+[dyn(format.uuid()), dyn(format.uuid()), dyn(1)].distinct().size()
+sets.contains([dyn(cidr('::1/128')), dyn(url('http://a'))], [dyn(url('http://a'))])
+sets.contains([dyn(cidr('::1/128')), dyn(int)], [dyn(ip('1.2.3.4'))])
+sets.intersects([dyn(cidr('::1/128'))], [dyn(1), dyn(cidr('::1/128'))])
+sets.equivalent([dyn(cidr('::1/128')), dyn(1)], [dyn(1), dyn(cidr('::1/128'))])
+dyn(b'a') in {dyn(1): 1}
+dyn(b'a') in [b'a']

@@ -1,4 +1,5 @@
 {
+  lib,
   mkShell,
   python,
   sphinx,
@@ -25,6 +26,8 @@
   nixvenv,
   # The `vivarium` CLI, for the `kubeapply` guest test: `ctl`, `monitor`, `run`.
   vivarium,
+  # Kubernetes' own CEL, which tests/test_celoracle.py compares ekn with.
+  ekn-celoracle,
 }:
 let
   # Sphinx is only a command-line tool here. The docs are hand-written Markdown
@@ -41,6 +44,8 @@ let
   };
 in
 mkShell {
+  EKN_CELORACLE = lib.getExe ekn-celoracle;
+
   # `docsEnv` gives `sphinx-build` alone, so `python3` and pytest come
   # from `eknDevEnv`, which holds `ekn` and huggorm.
   packages = [

@@ -8,23 +8,13 @@ is `lib.easykubenix`, and the command-line tool is `packages.ekn`.
 Put this in `deployment.nix`. Pass your own `pkgs`, so that easykubenix uses
 your package set:
 
-```nix
-{ pkgs ? import <nixpkgs> { } }:
-let
-  easykubenix = (import (builtins.fetchTarball "https://github.com/nixidae/easykubenix/archive/main.tar.gz") {
-    inherit pkgs;
-  }).lib.easykubenix;
-in
-easykubenix {
-  modules = [
-    {
-      kubernetes.objects.default.ConfigMap.app-config.data.mode = "production";
-    }
-  ];
-}
+```{literalinclude} getting-started/deployment.nix
+:language: nix
 ```
 
-`kubernetes.objects` takes the namespace, then the kind, then the name.
+`kubernetes.objects` takes the namespace, then the kind, then the name. An
+object under the namespace `none` gets no namespace. Use it for a kind that has
+none, such as `Namespace`.
 
 ## Render and check it
 
@@ -34,6 +24,9 @@ Get `ekn`, then render the objects as YAML:
 $ nix shell --file https://github.com/nixidae/easykubenix/archive/main.tar.gz packages.ekn
 $ ekn --file deployment.nix render
 ```
+
+The first `nix shell` compiles `ekn` and what it depends on, unless you use the
+[binary cache](https://nixidae.org/repo/cache.html).
 
 Check each object against the schemas of the pinned Kubernetes version. The
 check reaches no cluster and no network:
@@ -61,5 +54,8 @@ again.
 
 ## Next steps
 
-- {doc}`examples` shows Helm charts, list helpers and other modules.
-- {doc}`options` lists every option.
+- {doc}`guides/apply`: delete what you removed, and apply one part.
+- {doc}`guides/helm`: use a chart and change what it produces.
+- {doc}`guides/gitops`: write the manifests to a branch for ArgoCD or Flux.
+- {doc}`examples`: list helpers, generators and other modules.
+- {doc}`command` and {doc}`options`: every command and option.

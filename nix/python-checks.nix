@@ -2,6 +2,7 @@
   lib,
   runCommand,
   eknDevEnv,
+  ekn-celoracle,
   ruff,
   zuban,
 }:
@@ -43,4 +44,28 @@ in
   lint = check "lint" "ruff check --no-cache --config ruff-strict.toml";
   format = check "format" "ruff format --check --no-cache";
   types = check "types" "zuban mypy";
+
+  # ekn's CEL against Kubernetes' own, on the ekn that `eknDevEnv` installs.
+  cel-oracle =
+    runCommand "easykubenix-check-cel-oracle"
+      {
+        nativeBuildInputs = [ eknDevEnv ];
+        EKN_CELORACLE = lib.getExe ekn-celoracle;
+        src = lib.fileset.toSource {
+          root = ../.;
+          fileset = lib.fileset.unions [
+            ../pytest.ini
+            ../tests/cel
+            ../tests/celoracle.py
+            ../tests/test_celoracle.py
+          ];
+        };
+      }
+      ''
+        cp -r $src/. .
+        chmod -R u+w .
+        export HOME=$TMPDIR
+        python3 -m pytest tests/test_celoracle.py
+        touch $out
+      '';
 }

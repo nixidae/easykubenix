@@ -59,6 +59,7 @@ from ekn.tofuschema import build_schema as build_tofu_schema
 from ekn.validation import load_manifest_objects, validate_instance
 
 if TYPE_CHECKING:
+    import argparse
     from collections.abc import AsyncIterator, Callable, Sequence
 
 
@@ -122,7 +123,7 @@ class NixCommand(Command):
 
     file: _Path | None = opt(None, short="f", help="Nix file to evaluate.")
     flake: str | None = opt(
-        None, help="Flake reference (e.g. '.#myconfig'). Evaluates outputs.eknConfig.<system>.<attr>."
+        None, help="Flake reference (e.g. '.#myconfig'). Evaluates outputs.eknConfig.<system>.myconfig."
     )
 
 
@@ -239,7 +240,7 @@ class Render(UnitTargets, AttrCommand):
 
 
 class Diff(AttrCommand):
-    """Diff GitOps-routed manifests against the deploy branch."""
+    """Compare the rendered manifests with the deploy branch."""
 
     package_placeholders: bool = opt(
         False, help="Use lazy package placeholders and ignore store roots and manifest hashes on both sides."
@@ -303,8 +304,7 @@ class CachePushCommand(AttrCommand):
 
 
 class Commit(AttrCommand):
-    """Render manifests and write them to the GitOps deploy (and paired
-    source) branch."""
+    """Render the manifests and commit them to the deploy branch."""
 
     message: str | None = opt(None, short="m", help="Commit message.")
     push: bool = opt(
@@ -321,7 +321,7 @@ class Commit(AttrCommand):
 
 
 class Validate(AttrCommand):
-    """Boot real etcd+kube-apiserver, apply manifests, and check their schemas."""
+    """Start a temporary etcd and kube-apiserver, apply the manifests, and check their schemas."""
 
     async def run(self) -> None:
         await validate_instance(self.instance)
@@ -330,11 +330,10 @@ class Validate(AttrCommand):
 class SchemaCheck(FencedCommand):
     """Check every rendered object against its JSON schema, with no API server.
 
-    Built-in kinds come from the cluster's own OpenAPI v3, and from
-    yannh/kubernetes-json-schema when the cluster cannot be reached. Both are
-    cached per cluster under $XDG_CACHE_HOME/ekn/schemas. A CRD in the render
-    replaces the cluster's schema for its kinds: it is what the apply installs.
-    CRDs' CEL rules and rendered ValidatingAdmissionPolicies are evaluated too.
+    The schemas of the built-in kinds come from the cluster, or from
+    yannh/kubernetes-json-schema when no cluster answers. A CRD in the render
+    replaces the cluster's schema for its kinds. The check also runs the CEL
+    rules of the CRDs and each rendered ValidatingAdmissionPolicy.
     """
 
     offline: bool = opt(
@@ -356,7 +355,7 @@ class SchemaCheckManifest(Command):
     """Check an already-rendered manifest against the schemas in a spec directory.
 
     Internal: the body of easykubenix's `validation.schemaCheck` build. Use
-    `ekn schemacheck --offline` for the same check from a source tree.
+    `ekn schema-check --offline` for the same check from a source tree.
     """
 
     cli_name = "_schemaCheck"
@@ -412,19 +411,11 @@ class TofuSchemaCheckFile(Command):
 
 
 class Deploy(CachePushCommand, Commit):
-    """Verify, push the pre-deploy cache, commit, and push -- the whole
-    release in one command.
+    """Validate, push the store paths, commit the manifests, and push the branch with `--push`.
 
-    Chains Validate (unless --no-verify) -> cache push (`ekn.cacheTo`, read
-    straight from Nix config -- see `evaluate_cache_config`; a no-op if
-    `ekn.cacheTo` is unset) -> Commit
-    (render + write GitOps branches, git-pushed with --push).
-
-    The cache push runs *before* the git commit/push deliberately: ArgoCD/
-    Flux may sync the instant the branch updates, and CSI-mounted store
-    paths referenced in the manifests need to already be substitutable at
-    that point, not eventually -- a failed cache push aborts the deploy by
-    default (see --cache-allow-failure).
+    The store paths go to `ekn.cacheTo` before the branch moves, because a
+    GitOps engine can sync as soon as the branch moves. A failed push of the
+    store paths stops the deploy; see `--cache-allow-failure`.
     """
 
     # `--file`, `--flake`, `--attr`, `--message`, `--push` and `--remote` are
@@ -438,15 +429,11 @@ class Deploy(CachePushCommand, Commit):
     verbosity: LogLevel = opt(
         "error",
         short="v",
-        help="Nix log verbosity for every eval/build during this deploy "
-        "(error, warn, notice, info, talkative, chatty, debug, vomit). `nix run "
-        "--print-build-logs` only covers building the ekn CLI package itself, not what "
-        "it does at runtime -- this is the runtime equivalent.",
+        help="Nix log level for each evaluation and build of this deploy.",
     )
     print_build_logs: bool = opt(
         False,
-        help="Stream build/eval log lines from the evaluator to stderr as they "
-        "happen, for visibility into what's taking long during Validate/cache-push/Commit.",
+        help="Print the build logs to stderr as they arrive.",
     )
 
     async def run(self) -> None:
@@ -465,21 +452,15 @@ class Deploy(CachePushCommand, Commit):
 
 
 class Rollback(AttrCommand):
-    """Roll back the GitOps deploy (and paired source) branch to an older
-    commit -- forward-only, replays the old tree as a *new* commit, never
-    resets or force-pushes anything.
+    """Commit an older state of the deploy branch again.
 
-    Deliberately supports skipping Nix evaluation entirely via
-    `--deploy-branch`/`--source-branch`: an incident is often *why* Nix
-    eval is currently broken, so rollback can't depend on it working.
-    `--file`/`--flake` is the routine convenience for a one-step-back
-    during normal testing, when Nix eval is healthy.
+    The command adds a commit. It never resets a branch and never force-pushes.
+    With `--deploy-branch` it does not evaluate Nix, so it also works while the
+    configuration does not evaluate.
 
-    A `tf` unit's `config.tf.json` rides along, because this replays the whole
-    tree -- but rolling the file back is not rolling the infrastructure back.
-    Nothing applies what is on the branch, and `ekn tofu` reads the Nix
-    evaluation rather than the committed tree, so it would still plan against
-    the current source. Roll the source back and run `ekn tofu apply`.
+    A rollback also restores each OpenTofu unit's `config.tf.json`, but does
+    not change the infrastructure: `ekn tofu` reads the Nix configuration, not
+    the branch.
     """
 
     deploy_branch: str | None = opt(
@@ -537,21 +518,11 @@ class Rollback(AttrCommand):
 # `Command.__init_subclass__` walks `__mro__`, so options from both are
 # collected; both derive from `AttrCommand`, so the linearisation is ordinary.
 class KubeApply(UnitTargets, CachePushCommand, FencedCommand):
-    """Apply Kubernetes objects directly against the current kubeconfig
-    context: server-side apply in barrier order, with optional pruning.
+    """Apply the objects to the cluster of the current kubeconfig.
 
-    General-purpose primitive backing both one-time direct bootstraps
-    (`--target bootstrap` -- gets a GitOps engine running before it can
-    sync itself) and `ekn validate`'s ephemeral-apiserver conformance runs
-    (which apply the full `kubernetes.generated` set). Decrypts any object
-    carrying a `sops:` metadata block (see ekn.sops) before applying it --
-    SOPS-encrypted objects flow untouched through `ekn commit`'s GitOps
-    path, but a direct apply has no ArgoCD+kustomize+ksops step to do that
-    decryption for it. Also ensures every `kubernetes.sopsAgeIdentities`
-    entry exists as a Secret first (generating a fresh age keypair the
-    first time one is missing) -- any easykubenix consumer that needs a
-    SOPS-decrypting workload bootstrapped (e.g. argocd.nix's ksops
-    support) declares it there instead of a bespoke bootstrap script.
+    The command uses server-side apply, in the order of `ekn.resourcePriority`.
+    It decrypts each object that SOPS encrypted, and makes a key for each
+    `kubernetes.sopsAgeIdentities` entry that has none.
     """
 
     cli_name = "kubeapply"
@@ -719,12 +690,13 @@ class _TofuCommand(AttrCommand):
     # applies the whole instance.
     target: str = opt(
         required=True,
-        help='The `class = "tf"` deployment unit to act on. Its dependencies run first, deepest first.',
+        help='The `class = "tf"` deployment unit to act on. `plan` and `apply` run its dependencies first, deepest first.',
     )
 
     skip_schema_check: bool = opt(
         False,
-        help="Do not check each unit's config.tf.json against its tofu.jsonSchema before running tofu.",
+        help="Do not check each unit's config.tf.json against its tofu.jsonSchema before running tofu. "
+        "`destroy` never runs the check.",
     )
 
     @contextlib.asynccontextmanager
@@ -749,15 +721,10 @@ class TofuPlan(_TofuCommand):
 
 
 class TofuApply(_TofuCommand):
-    """Apply this unit's OpenTofu configuration, and its dependencies' first.
+    """Apply a unit's OpenTofu configuration, and the units it depends on first.
 
-    Each unit in the chain is its own `tofu init` and `tofu apply`, with its
-    own state. That is not a limitation being worked around -- OpenTofu has no
-    equivalent of `ekn.resourcePriority`, so there is no single plan a chain of
-    units could be merged into.
-
-    A failure stops the chain. The units after it are the ones that needed this
-    one.
+    Each unit has its own state, `tofu init` and `tofu apply`. A failure stops
+    the units after it.
     """
 
     cli_name = "apply"
@@ -775,21 +742,10 @@ class TofuApply(_TofuCommand):
 
 
 class TofuDestroy(_TofuCommand):
-    """Destroy what this unit's OpenTofu configuration created.
+    """Destroy what a unit's OpenTofu configuration created.
 
-    Only the named unit, never its dependencies: a dependency is something
-    this unit needed built first, so destroying it from here would take out
-    whatever else still needs it.
-
-    For the same reason this refuses when another unit depends on the *named*
-    one, and says which. `apply` cannot run against a half-built dependency
-    because it walks the closure first; without this, `destroy` had no
-    equivalent protection in the other direction, and destroying something
-    still in use either failed confusingly inside the provider or succeeded
-    and left a dependent pointing at nothing.
-
-    So a teardown is still one command per unit, but the tool answers the
-    ordering rather than leaving you to derive it.
+    The command destroys only the named unit. It refuses when another unit
+    depends on the named one, and says which.
     """
 
     cli_name = "destroy"
@@ -805,27 +761,12 @@ class TofuDestroy(_TofuCommand):
 
 
 class TofuOutput(_TofuCommand):
-    """Print one of a tf unit's OpenTofu outputs on stdout.
+    """Print one OpenTofu output of a unit.
 
-    The supported way to reach what a unit built. Without it a unit's outputs
-    are unreachable except by running the wrapped `tofu` by hand inside
-    `.ekn/`, which is a private working directory rather than an interface --
-    and after a migration there is no conventional kubeconfig path left either,
-    because the old tree that had one is gone.
+    The value goes to stdout as it is, with no line end added. A sensitive
+    output prints too:
 
-    It also unblocks verification. A rendered configuration proves nothing
-    about a cluster; querying the live one is the only check that counts, and
-    that needs a kubeconfig.
-
-    Raw and unadorned, so a redirect is the whole idiom:
-
-        export KUBECONFIG=$(mktemp)
         ekn tofu output --target infra kubeconfig > "$KUBECONFIG"
-
-    Sensitive outputs print. A kubeconfig is marked sensitive and is the main
-    reason to want this, so refusing them would refuse the use case. Naming one
-    output explicitly is the consent; nothing here prints an output nobody
-    asked for, and the value never reaches the log.
     """
 
     cli_name = "output"
@@ -844,28 +785,17 @@ class TofuOutput(_TofuCommand):
 
 
 class Tofu(AttrCommand):
-    """Run OpenTofu over a `class = "tf"` deployment unit.
-
-    Separate from `ekn kubeapply` on purpose. A Kubernetes apply is idempotent
-    and stateless; `tofu` carries a backend, a lock and a plan/apply split, and
-    `--prune` means nothing to it. See design/opentofu.md.
-    """
+    """Run OpenTofu for a deployment unit with `class = "tf"`."""
 
     subcommands = (TofuPlan, TofuApply, TofuOutput, TofuDestroy)
 
 
 class Secrets(UnitTargets, FencedCommand):
-    """List the bootstrap credentials this configuration expects.
+    """List the credentials that an apply reads from the environment.
 
-    Read-only, and answers the question before a cluster exists: which
-    environment variables does `ekn kubeapply` want, where does each value
-    land, and is it already in the cluster.
-
-    That last column needs a reachable cluster; without one this still lists
-    what is expected, so a new cluster can be brought up against a checklist
-    rather than against a failed apply. The failure this exists for is a
-    bootstrap that completes cleanly and then cannot sync, because nothing in
-    the apply said a credential was expected.
+    Each row names the variable, the object and field it fills, whether the
+    variable is set, and whether the cluster has the object. With no cluster
+    the last column is `?`.
     """
 
     async def run(self) -> None:
@@ -888,14 +818,10 @@ class Secrets(UnitTargets, FencedCommand):
 
 
 class ClusterDiff(UnitTargets, FencedCommand):
-    """Diff Kubernetes objects against the live cluster.
+    """Show what an apply would change in the live cluster.
 
-    Unlike `ekn diff` (which compares against the previous GitOps commit),
-    this compares against the cluster's actual current state -- for each
-    object, a server-side-apply dry run shows what `ekn kubeapply`/
-    `ekn validate` would really change right now, including drift from
-    manual kubectl edits or other controllers. Read-only: nothing is
-    applied, pruned, or waited on.
+    Each object goes through a server-side apply dry run, so the output
+    includes a change that somebody made by hand. The command changes nothing.
     """
 
     cli_name = "clusterdiff"
@@ -925,29 +851,12 @@ class ClusterDiff(UnitTargets, FencedCommand):
 
 
 class Reclaim(UnitTargets, FencedCommand):
-    """Move server-side-apply ownership onto this instance's field manager.
+    """Move the ownership of fields from an old field manager to the current one.
 
-    **A one-time repair, for objects that crossed a field-manager change.**
-    Server-side apply removes a field only when its *owning* manager stops
-    declaring it. So a field written under an old manager and not declared by
-    the new one stays on the object for ever: the new manager cannot drop
-    what it does not own, and `--force-conflicts` is no help, because two
-    different fields are not a conflict.
-
-    The visible form is an object the API server refuses outright. A probe
-    whose handler type changed keeps both handlers, and every apply after it
-    fails with `may not specify more than 1 handler type`.
-
-    This renames the old manager's Apply records to the new one, so the new
-    manager owns what the old one did and its next apply drops what it no
-    longer declares. Records are renamed and never deleted: nothing removes
-    an unowned field, so deleting them would leave the bug in place.
-
-    `Update` records are left alone -- `kube-controller-manager`'s `status`
-    is one, and server-side apply does not consult them for removal anyway.
-
-    Set `deployment.fieldManager` so the transition does not happen again,
-    then run this once.
+    Server-side apply removes a field only when the manager that owns it stops
+    setting it. After a change of `deployment.fieldManager`, the old name still
+    owns the fields it set, and no apply removes them. Run this command one
+    time after such a change.
     """
 
     cli_name = "reclaim"
@@ -984,19 +893,15 @@ class Reclaim(UnitTargets, FencedCommand):
 
 
 class PushCache(NixCommand):
-    """Build a Nix attribute and copy its realised closure to a remote store.
+    """Build one Nix attribute and copy its closure to a store.
 
-    Manual/ad-hoc escape hatch (or for CI) for pushing an arbitrary
-    attribute's closure -- for the routine per-deploy case, `ekn deploy`
-    already does this automatically from `ekn.cacheTo`, no flags needed
-    (see `Deploy`).
+    `ekn deploy` and `ekn kubeapply` push the paths of the manifests to
+    `ekn.cacheTo` themselves. Use this command for anything else.
     """
 
     cli_name = "pushcache"
 
-    attr: str = opt(
-        required=True, help="Dot-separated attribute path to build and push, e.g. 'kubenix.config.kluctl.projectDir'."
-    )
+    attr: str = opt(required=True, help="Dot-separated attribute path to build and push.")
     to: str = opt(required=True, help="Destination store URI, e.g. ssh-ng://nix@host:2222")
     substitute_on_destination: bool = opt(
         True,
@@ -1005,7 +910,7 @@ class PushCache(NixCommand):
     )
     check_sigs: bool = opt(
         False,
-        help="Verify signatures when copying (off by default, matching kluctl's existing preDeployScript).",
+        help="Verify signatures when copying.",
     )
 
     async def run(self) -> None:
@@ -1024,27 +929,10 @@ class PushCache(NixCommand):
 
 
 class AssertCached(Command):
-    """Refuse a manifest naming a store path no substituter serves.
+    """Fail when a manifest names a store path that no substituter has.
 
-    A nixkube node fetches what a manifest names; it can never build it. A
-    path on no substituter is a mount that fails on the node, well away from
-    whatever forgot to push it, and it surfaces as
-    `MountVolume.SetUp failed ... Failed to build store path`.
-
-    **It walks the whole closure, not the paths the manifest names.** The
-    shape that bites is a top path present on one cache with a member only
-    on another, or present with a member absent entirely. Checking the roots
-    alone passes both.
-
-    **Name the caches the nodes carry, not the ones this machine has.** The
-    machine running the check is not the machine that fetches: CI's
-    `nix.conf` names more caches than a node does, so reading the local
-    settings asks a superset and passes a path no node can get. That is the
-    failure this exists to catch, and it fails open.
-
-    For the same reason, do not name a substituter that only exists inside
-    the cluster. A path served by pynixd alone is not fetchable by the node
-    that has to mount pynixd's own store before pynixd runs.
+    The command checks the closure of each path. Name the caches that the
+    nodes use, and not the caches of this machine.
     """
 
     manifests: list[_Path] = pos(help="Manifest files to scan. JSON or YAML; the text is read for store paths.")
@@ -1223,7 +1111,7 @@ class JsonToYaml(Command):
 
 
 class Ekn(AttrCommand):
-    """easykubenix CLI — evaluate Nix and manage GitOps release branches."""
+    """Render, check and apply an easykubenix configuration."""
 
     # **One tuple, and the order is the order `ekn --help` prints.** It used
     # to be a union annotation, because clypi read the type of a `subcommand`
@@ -1267,6 +1155,11 @@ class Ekn(AttrCommand):
         sys.stdout.write("\n")
 
 
+def ekn_parser() -> argparse.ArgumentParser:
+    """The parser of ``ekn``. The command reference renders it."""
+    return build_parser(Ekn)
+
+
 def parse(argv: Sequence[str]) -> Command:
     """The command that *argv* names, built and ready to run.
 
@@ -1274,7 +1167,7 @@ def parse(argv: Sequence[str]) -> Command:
     through this rather than a double, so a change to a declaration is a change
     the test sees.
     """
-    parser = build_parser(Ekn)
+    parser = ekn_parser()
     return dispatch(parser, parser.parse_args(list(argv)))
 
 
@@ -1282,7 +1175,7 @@ def main() -> None:
     # **The parse comes first, and the set-up after it.** A shell completion
     # and `--help` both end inside this function, and neither needs a logger or
     # a traceback handler.
-    parser = build_parser(Ekn)
+    parser = ekn_parser()
     complete(parser)
     command = dispatch(parser, parser.parse_args())
     rich.traceback.install(show_locals=True)

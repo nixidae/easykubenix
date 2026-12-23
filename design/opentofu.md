@@ -14,15 +14,15 @@ cleanly. `nix build --file ./checks.nix tofu-render` is the gate.
 `lib.evalModules` takes a `class` argument. It is a nominal type on the
 evaluation. `collectModules` checks every module as it is imported: a module
 whose own `_class` is set and does not match throws, and a module with no
-`_class` imports into any evaluation. See `/etc/nixpkgs/lib/modules.nix`,
-`checkModule` at line 456.
+`_class` imports into any evaluation. See `checkModule` in nixpkgs'
+`lib/modules.nix`.
 
 That is the whole mechanism. It is an import guard. It does **not**:
 
 - select which base modules are merged,
 - reach `config` in any form the modules can branch on,
 - exist on `types.deferredModule`, which takes no `class` argument at all
-  (`deferredModuleWith` in `/etc/nixpkgs/lib/types.nix`, line 1313).
+  (`deferredModuleWith` in nixpkgs' `lib/types.nix`).
 
 The last point matters for `deployment.units.<name>.modules`. That option is a
 `listOf deferredModule` and it stays one. The class check on those modules
@@ -33,7 +33,7 @@ So the class is cheap insurance, and something else has to do the dispatch.
 
 ### What that bought
 
-`mkInstance` passes `class = "kubernetes"`, and the base modules that declare
+`mkInstance` passes the class, `"kubernetes"` by default, and the base modules that declare
 Kubernetes options carry `_class = "kubernetes"`. `assertions.nix` and
 `lib.nix` are deliberately unmarked: neither declares a Kubernetes option, and
 an unmarked module imports into any class, so a `tf` class reuses both
@@ -70,10 +70,13 @@ from it, over a shared `commonModules`:
 
 ```nix
 baseModules = {
-  kubernetes = [ ./easykubenix/assertions.nix ./easykubenix/ekn.nix ... ];
-  tf         = [ ./easykubenix/assertions.nix ./easykubenix/lib.nix ./easykubenix/tofu.nix ];
+  kubernetes = commonModules ++ [ ./easykubenix/ekn.nix ... ];
+  tf         = commonModules ++ [ ./easykubenix/tofu.nix ];
+  root       = commonModules ++ [ ./easykubenix/root.nix ];
 };
 ```
+
+`root` is the class of a whole environment. Its units use the other two.
 
 Two things in the unit submodule were Kubernetes-only and would have broken a
 `tf` instance. Both are conditional on the class now:
@@ -103,7 +106,7 @@ A `tf` unit does not appear in `kubernetes.deploymentUnits`.
 That attrset is a published schema. `ekn/src/ekn/eval.py` validates it with
 pydantic (`GitOpsTargetEntry` requires `objects`), and `tests/test_gitops.py`,
 `nix/kubeapply/manifests.nix` and `docs/examples/bootstrap/default.nix` all
-read `kubernetes.deploymentUnits.<name>.objects`. `default.nix` says the rule
+read `kubernetes.deploymentUnits.<name>.objects`. `eval.nix` says the rule
 itself: a module change needs a matching `ekn` change, and owning both makes
 that one commit. Widening the schema so half its entries carry no `objects`
 buys nothing and costs every consumer a branch.
@@ -128,7 +131,7 @@ years. Two findings about reusing it:
   modules as a library is a conflict this repository should not walk into
   without a decision. Mirroring the option tree — which is a transcription of
   Terraform's own JSON schema, not terranix' invention — is the safer route,
-  and the shape is small: ten options, all the same recursive value type.
+  and the shape is small: thirteen options over one recursive value type.
 - **The `${` trap, worth copying.** Terraform treats `${` in *any* JSON string
   as an interpolation. So every Nix string that happens to contain `${` and is
   not meant as a Terraform reference has to be emitted as `$${`. terranix
@@ -140,7 +143,7 @@ years. Two findings about reusing it:
 Providers come from Nix: `pkgs.opentofu.withPlugins (p: [ p.hashicorp_random ])`
 wraps `tofu` so `init` resolves plugins from the store with no network. nixpkgs
 has a test for exactly this (`opentofu_plugins_test` in
-`/etc/nixpkgs/pkgs/by-name/op/opentofu/package.nix`) that runs `tofu init`
+`pkgs/by-name/op/opentofu/package.nix`) that runs `tofu init`
 with the proxy pointed at a dead port. That is the pinning story, and it is
 better than a lockfile.
 
@@ -151,13 +154,12 @@ answered now.
 
 ### 1. A separate verb applies a `tf` unit
 
-`ekn tofu {plan,apply,destroy} --target X`, not a class dispatch inside
+`ekn tofu {plan,apply,output,destroy} --target X`, not a class dispatch inside
 `ekn kubeapply`.
 
 A Kubernetes apply is idempotent and needs no state. `tofu apply` needs a
-backend, a lock and a plan/apply split. On `kubeapply` every flag would have
-meant two things: `--prune` has no tofu sense at all, and `--dry-run` would be
-`plan` on one class and a server-side dry run on the other. `destroy` has no
+backend, a lock and a plan/apply split. On `kubeapply` a flag would have meant
+two things or nothing: `--prune` has no tofu sense at all. `destroy` has no
 Kubernetes analogue and no safe place on that command.
 
 ### 2. A tofu output never reaches Nix
@@ -169,8 +171,8 @@ evaluation depend on what a previous apply did.
 Substitution at *apply* time is the direction left open, and the concrete case
 is a kubeconfig: a `tf` unit provisions the cluster, and the `ekn kubeapply`
 that follows has to reach it. `ekn kubeapply --kubeconfig-from-tofu
-<unit>:<output>` does that by running `tofu output` and pointing `KUBECONFIG`
-at the result, with nothing written to `/nix/store` and nothing read during
+<unit>:<output>` does that by running `tofu output` and giving the result to
+the apply as its kubeconfig, with nothing written to `/nix/store` and nothing read during
 evaluation.
 
 The same mechanism generalises later if it needs to. `ekn.envSeed "VARNAME"`
@@ -321,7 +323,7 @@ conversion is faithful without going near a cluster.
 
 ### Two version questions, and only one of them is real
 
-Both measured against OpenTofu 1.12.5, because both come up the moment a tree
+Both measured against OpenTofu 1.12.5, with the same results on 1.13.1, because both come up the moment a tree
 that pinned its own nixpkgs moves into somebody else's evaluation.
 
 **`terraform_version` in the state file is not enforced.** A state recording a
@@ -438,7 +440,7 @@ unit can never destroy another's resources.
 
 Done, in the Nix half:
 
-1. `default.nix` — `mkInstance` takes `class`; `baseModules` is an attrset
+1. `eval.nix` — `mkInstance` takes `class`; `baseModules` is an attrset
    keyed by it, over a shared `commonModules`.
 2. `easykubenix/gitops.nix` — the unit `class` option; the injected
    environment module and the `ekn.dev/deployment-unit` label default are
@@ -458,7 +460,7 @@ Done, in the Nix half:
 
 Done, in `ekn`:
 
-5. `ekn tofu {plan,apply,destroy} --target X` — decision 1. `evaluate_tofu_units`
+5. `ekn tofu {plan,apply,output,destroy} --target X` — decision 1. `evaluate_tofu_units`
    reads `deployment.tofuUnits` and realises each unit's `configFile` and
    `tofu`; `ekn/tofu.py` copies the configuration out of the read-only store
    into a per-unit working directory, drops the stale `.terraform.lock.hcl`,
@@ -475,8 +477,8 @@ Done, in `ekn`:
 What every `ekn tofu` run says about itself, all of it from review or from the
 first adopter: `state_location` names where state lives, `orphaned_state`
 reports what it scanned and what it could not see, and `prepare` says when
-there is no state to adopt. Each is in `ekn/tofu.py`; the reasoning for all
-three is one section up.
+there is no state to adopt. Each is in `ekn/tofu.py`; the sections on review,
+on adoption and on silence give the reasons.
 
 Items 1 through 4 needed no change to the `ekn` CLI or to the JSON schema it
 validates, which is why they went first.

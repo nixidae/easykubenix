@@ -28,11 +28,21 @@ let
 
   # The options of an empty configuration, every module easykubenix declares,
   # for the options page.
-  optionsJson = import ./nix/shared/options-json.nix { inherit pkgs sources; } {
-    source = "easykubenix";
-    options = "(self.lib.easykubenix { modules = [ ]; }).options";
-    inherit system;
-  };
+  optionsJson =
+    pkgs.lib.mapAttrs
+      (
+        _: class:
+        import ./nix/shared/options-json.nix { inherit pkgs sources; } {
+          source = "easykubenix";
+          options = ''(self.lib.easykubenix { class = "${class}"; modules = [ ]; }).options'';
+          inherit system;
+        }
+      )
+      {
+        default = "kubernetes";
+        tofu = "tf";
+        root = "root";
+      };
   outputs = import ./nix { inherit sources system pkgs; };
 in
 {
@@ -49,7 +59,7 @@ in
   easykubenixModules = { };
   inherit (outputs) checks shell;
   docs.default = pkgs.python3Packages.callPackage ./nix/docs.nix {
-    inherit (demo.passthru) nixvenv;
+    inherit (demo.passthru) eknDocsEnv;
     inherit optionsJson;
   };
   ciTestWorkflows.tests = import ./ci/workflows/tests.nix;

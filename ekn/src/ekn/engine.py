@@ -31,7 +31,7 @@ it, and only reads it to scope a prune."""
 
 FIELD_MANAGER: Final = "ekn"
 """Server-side-apply field manager, unless a caller names another. A GitOps
-target can (`gitOps.targets.<name>.fieldManager`), so that a bootstrap apply
+target can (`deployment.units.<name>.fieldManager`), so that a bootstrap apply
 can hand its objects to the controller that takes them over rather than
 leaving every field it set owned by `ekn` forever -- SSA only releases a
 field when its owning manager stops declaring it, and a bootstrap apply

@@ -22,7 +22,7 @@
   # on `.Capabilities.APIVersions.Has`. There is no cluster here, so without
   # this the list is empty and every such check answers "absent" -- usually by
   # emitting nothing at all, which renders and applies and reports healthy. See
-  # `helm.charts.<name>.apiVersions` in helm.nix, which carries the detail,
+  # `helm.releases.<name>.apiVersions` in helm.nix, which carries the detail,
   # including that Helm matches these strings literally.
   apiVersions ? null,
 }:

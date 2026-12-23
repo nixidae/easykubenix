@@ -83,7 +83,7 @@ let
     # bootstrap that backend was applied seconds earlier and is not ready, so
     # all three have to land after everything they can intercept -- including
     # custom resources, which are unlisted and so sort at 1000 (see
-    # DEFAULT_BARRIER_PRIORITY in ekn/src/ekn/apply.py; tests/test_eval.py
+    # DEFAULT_BARRIER_PRIORITY in kappy's apply.py; tests/test_eval.py
     # asserts the two sides agree).
     // {
       APIService = 1010;
@@ -115,8 +115,9 @@ in
       The prune scope is now two labels, not one. `ekn' stamps
       `ekn.dev/environment' at apply time, and every deployment unit renders
       `ekn.dev/deployment-unit'. A whole-instance prune selects objects
-      carrying this environment and *no* unit label; `--target <name>' selects
-      this environment and that unit. So a per-unit discriminator is gone
+      carrying this environment, except those of the units in
+      `deployment.handAppliedUnits'; `--target <name>' selects this
+      environment and that unit. So a per-unit discriminator is gone
       too -- `deployment.units.<name>.discriminator' no longer exists, and a
       nested instance inherits `ekn.environment' from its parent.
 
@@ -143,8 +144,10 @@ in
         unit renders onto its own objects. Together they give two prune
         scopes:
 
-        - `ekn kubeapply --prune` deletes objects carrying this environment
-          and *no* unit label, which the current apply did not produce.
+        - `ekn kubeapply --prune` deletes objects carrying this environment,
+          which the current apply did not produce. It leaves out the units
+          in `deployment.handAppliedUnits`, whose objects only a `--target`
+          apply produces.
         - `ekn kubeapply --target <name> --prune` deletes objects carrying
           this environment and that unit's label, which the current apply
           did not produce.
@@ -216,7 +219,8 @@ in
       description = ''
         The cluster this configuration is allowed to reach: the `uid` of the
         `kube-system` Namespace. `ekn kubeapply`, `ekn reclaim`,
-        `ekn clusterdiff` and `ekn secrets` refuse to act against any other.
+        `ekn clusterdiff`, `ekn schema-check` and `ekn secrets` refuse to act
+        against any other.
 
         **The ambient kubeconfig is not a neutral default.** It is usually a
         valid, reachable, credentialed cluster that happens to be the wrong
@@ -346,7 +350,7 @@ in
         than refusing them leaves the push in `SYN-SENT` until the kernel
         exhausts its SYN retries, with no output the whole time -- which
         reads as a slow validate or a hung process rather than as a cache
-        nobody can reach. Issue #20 has the measurement.
+        nobody can reach. nixidae/nixidae#381 has the measurement.
 
         `--cache-allow-failure` does not help with that on its own: it
         decides what to do once the push returns, and the point here is that
@@ -382,7 +386,7 @@ in
         answers it by running
         `ssh -o StrictHostKeyChecking=accept-new nix@host` by hand --
         the same decision, made under time pressure and with less
-        information. Issue #18.
+        information. nixidae/nixidae#364.
 
         Set this to `false` where the host keys are distributed ahead of
         time, for example by NixOS `programs.ssh.knownHosts`. A push to an
@@ -436,7 +440,7 @@ in
 
         Any store URI works -- `https`, `ssh-ng`, `s3`, `file` -- because
         the query goes through huggorm rather than a scheme-specific
-        fetcher. See issue #37.
+        fetcher. See nixidae/nixidae#462.
 
         **The default answers "did the push arrive", and that is a weaker
         question than "can a cold node get this".** A destination that is
@@ -534,7 +538,7 @@ in
         relatives build a *directory* with the script under `bin/`, and
         `ekn` executes the path it is given.
 
-        This is the pre half of issue #5. `kluctl.preDeployScript` is the
+        This is the pre half of nixidae/nixidae#146. `kluctl.preDeployScript` is the
         same hook in the namespace it predates.
       '';
       example = lib.literalExpression ''

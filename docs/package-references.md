@@ -10,7 +10,7 @@ let
   packageRef = ekn.lib.packageRef;
 in
 {
-  kubernetes.resources.demo.ConfigMap.example.data = {
+  kubernetes.objects.demo.ConfigMap.example.data = {
     command = lib.getExe (packageRef "hello" pkgs.hello);
     dataPath = "${packageRef "hello" pkgs.hello}/share";
   };

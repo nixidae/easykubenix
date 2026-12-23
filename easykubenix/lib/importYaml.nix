@@ -20,8 +20,8 @@
   parseYAMLStream,
 }:
 {
-  # Derivation, store path, or URL holding the YAML stream. A URL is fetched
-  # with `builtins.fetchTree`.
+  # Derivation or store path holding the YAML stream. Fetch a URL first, with
+  # `pkgs.fetchurl`.
   src,
   # Functions from the whole object list to a new one, applied in order.
   #

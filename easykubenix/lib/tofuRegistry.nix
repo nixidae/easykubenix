@@ -7,14 +7,13 @@
 # version each, built from Go source against hashes a human updates. That is
 # enough to pin *what nixpkgs packages* and nothing else. This reads the
 # registry's own index instead -- `providers/<shard>/<owner>/<repo>.json`,
-# 4242 of them -- where every version of every provider names a prebuilt
+# more than 4000 of them -- where every version of every provider names a prebuilt
 # download and its shasum.
 #
 # So the pin moves from "whatever nixpkgs chose" to "the registry revision the
-# umbrella locked, plus a per-file shasum". `umbrella update opentofu-registry`
-# moves it, and the lock records it like any other source.
+# root flake.lock names, plus a per-file shasum".
 #
-# Laziness is what makes the size bearable. The tree is ~424M and the fold
+# Laziness is what makes the size bearable. The tree is ~580M and the fold
 # below walks every file, but `importJSON` is only forced for a provider
 # somebody actually reads: reaching one provider's latest version costs about
 # a second, and a configuration that names none costs nothing at all.

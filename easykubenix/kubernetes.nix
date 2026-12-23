@@ -746,11 +746,10 @@ in
 
                                     The field itself is EKN-only and is stripped before
                                     Kubernetes manifests are rendered. Its *value* is not:
-                                    the object's copy in `kubernetes.deploymentUnits` carries
-                                    it in the `ekn.dev/deployment-unit` label, so the unit an
-                                    object belongs to survives to the cluster whatever
-                                    applies it. The copy in `kubernetes.generated` is
-                                    unstamped, as it is for every other per-unit label.
+                                    the object carries it in the `ekn.dev/deployment-unit`
+                                    label, in `kubernetes.deploymentUnits` and in
+                                    `kubernetes.generated`, so the unit an object belongs to
+                                    survives to the cluster whatever applies it.
                                   '';
                                 };
                                 after = lib.mkOption {
@@ -1225,7 +1224,7 @@ in
       description = ''
         Objects grouped by the `deployment.units.<name>` they route to (via
         `ekn.deploymentUnit`), each group paired with that target's resolved
-        `{path}`. Objects with no `ekn.deploymentUnit` set are omitted. The
+        `{path, fieldManager}`. Objects with no `ekn.deploymentUnit` set are omitted. The
         branch(es) these all land on come from the instance-wide
         `deployment.deployBranch`/`deployment.sourceBranch`, not from the target.
         This is derived before the `ekn` field is stripped from rendered
@@ -1312,8 +1311,7 @@ in
       description = ''
         SOPS age decrypt identities some GitOps engine needs mounted as a
         Secret before it can sync anything referencing them (e.g. ArgoCD's
-        ksops-enabled repo-server, see argocd.nix's `ksops.enable`). Purely
-        additive metadata -- any module wanting this generic bootstrap
+        ksops-enabled repo-server). Purely additive metadata -- any module wanting this generic bootstrap
         behavior appends an entry here instead of hand-rolling its own
         bootstrap script. `ekn kubeapply` ensures each declared identity
         exists (generating a fresh age keypair the first time one is
@@ -1371,7 +1369,8 @@ in
                 object without it is deleted by the next whole-instance
                 `--prune`: that selector excludes the hand-applied units by
                 label value, and `notin` matches an object with no such label
-                at all. `ekn commit` still writes the file byte-identical.
+                at all. `ekn commit` adds nothing: it writes the same keys
+                in the same order, as YAML.
               '';
             };
           };
@@ -1423,7 +1422,7 @@ in
         `modules' render a seeded object routes nothing -- inside the nested
         instance that object belongs to no unit -- so this says nothing about
         the commonest shape there is. `ekn commit' withholds those instead,
-        and names each one it withheld. Issue #14.
+        and names each one it withheld. nixidae/nixidae#338.
       '';
     }
     {

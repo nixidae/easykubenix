@@ -31,9 +31,12 @@ them.
 """
 
 import re
-from typing import Any
+from typing import Any, cast
 
-from vivarium_k8s import bring_up, get_json, kubectl, wait_for_pods
+import kr8s
+from kr8s.asyncio import Api
+from kr8s.asyncio.objects import APIObject, ConfigMap, Deployment, Pod
+from vivarium_k8s import Manifest, bring_up, cluster, delete, listed, pod_summary, raw, wait_for_pods
 from vivarium_runner import Machine, MachineError, Machines
 
 # An apply is seconds of work against an idle API server.  This is not that
@@ -44,8 +47,8 @@ APPLY_TIMEOUT = 15 * 60
 ENV_LABEL = "ekn.dev/environment"
 UNIT_LABEL = "ekn.dev/deployment-unit"
 
-# The kinds each generation puts on the cluster, by the name kubectl knows
-# them as.  `widget-parts` is the plural of the custom kind; asking for it by
+# The kinds each generation puts on the cluster, by the name discovery has
+# for them.  `widget-parts` is the plural of the custom kind; asking for it by
 # that name is itself part of the test, since only a served CRD resolves it.
 RESOURCES = ("namespaces", "clusterroles", "configmaps", "crds", "deployments", "widget-parts")
 
@@ -130,8 +133,15 @@ async def apply(  # noqa: PLR0913 -- one call site per check, and each argument 
     return out
 
 
+async def get(api: Api, kind: str, name: str, namespace: str) -> Manifest | None:
+    """One object, by the name its kind has in the API's discovery; `None` when it is not there."""
+    async for obj in api.get(kind, name, namespace=namespace):
+        return raw(cast("APIObject", obj))
+    return None
+
+
 async def inventory(
-    cp: Machine, settings: dict[str, Any], environment: str, unit: str | None = None
+    api: Api, settings: dict[str, Any], environment: str, unit: str | None = None
 ) -> dict[tuple[str, str, str], str]:
     """Everything on the cluster inside one prune scope.
 
@@ -142,11 +152,8 @@ async def inventory(
     scope = selector(environment, unit, hand_applied_units(settings, unit))
     found = {}
     for resource in RESOURCES:
-        data = await get_json(
-            cp,
-            f"get {resource} --all-namespaces --selector '{scope}'",
-        )
-        for item in data["items"]:
+        async for obj in api.get(resource, namespace=kr8s.ALL, label_selector=scope):
+            item = raw(cast("APIObject", obj))
             metadata = item["metadata"]
             key = (item["kind"], metadata.get("namespace", "none"), metadata["name"])
             found[key] = metadata["resourceVersion"]
@@ -162,7 +169,7 @@ def expect(what: str, got: object, want: object) -> None:
         raise MachineError(f"{what}\n  wanted: {want}\n  got:    {got}")
 
 
-async def check_first_apply(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_first_apply(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """The whole generation lands, and the custom resource comes back.
 
     Reading the CR back is the point.  An apply that exits 0 says the API
@@ -173,7 +180,9 @@ async def check_first_apply(cp: Machine, settings: dict[str, Any]) -> None:
     await apply(cp, settings, "gen1", settings["environment"])
 
     namespace = settings["namespace"]
-    alpha = await get_json(cp, f"get widget-parts alpha --namespace {namespace}")
+    alpha = await get(api, "widget-parts", "alpha", namespace)
+    if alpha is None:
+        raise MachineError("the custom resource is not on the cluster")
     expect("the custom resource's spec", alpha["spec"], {"size": 1})
     expect(
         "the environment label on the custom resource",
@@ -183,7 +192,7 @@ async def check_first_apply(cp: Machine, settings: dict[str, Any]) -> None:
 
     expect(
         "what gen1 put on the cluster",
-        keys(await inventory(cp, settings, settings["environment"])),
+        keys(await inventory(api, settings, settings["environment"])),
         keys(
             {
                 ("Namespace", "none", namespace),
@@ -200,13 +209,13 @@ async def check_first_apply(cp: Machine, settings: dict[str, Any]) -> None:
     )
 
 
-async def check_workload(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_workload(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """The Deployment's Pod runs, so a kubelet acted on the apply."""
-    await wait_for_pods(cp, "--selector app=probe", namespace=settings["namespace"])
+    await wait_for_pods(api, cp, "app=probe", namespace=settings["namespace"])
     print("[kubeapply] the workload is Ready", flush=True)
 
 
-async def check_other_environment(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_other_environment(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """A second easykubenix instance, in a namespace of its own.
 
     It shares the custom kind with the generations above, and every prune
@@ -216,7 +225,7 @@ async def check_other_environment(cp: Machine, settings: dict[str, Any]) -> None
     await apply(cp, settings, "other", settings["otherEnvironment"])
     expect(
         "what the other environment owns",
-        keys(await inventory(cp, settings, settings["otherEnvironment"])),
+        keys(await inventory(api, settings, settings["otherEnvironment"])),
         keys(
             {
                 ("Namespace", "none", settings["otherNamespace"]),
@@ -226,7 +235,7 @@ async def check_other_environment(cp: Machine, settings: dict[str, Any]) -> None
     )
 
 
-async def check_unit_apply(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_unit_apply(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """A deployment unit of the *same* environment, in the same namespace.
 
     The unit label is rendered into the manifest, so `ekn` never writes it --
@@ -240,7 +249,7 @@ async def check_unit_apply(cp: Machine, settings: dict[str, Any]) -> None:
 
     expect(
         "what the unit owns",
-        keys(await inventory(cp, settings, environment, unit)),
+        keys(await inventory(api, settings, environment, unit)),
         keys(
             {
                 ("ConfigMap", namespace, "bootstrap"),
@@ -249,13 +258,13 @@ async def check_unit_apply(cp: Machine, settings: dict[str, Any]) -> None:
         ),
     )
 
-    instance = keys(await inventory(cp, settings, environment))
+    instance = keys(await inventory(api, settings, environment))
     for name in (f"ConfigMap/{namespace}/bootstrap", f"ConfigMap/{namespace}/bootstrap-extra"):
         if name in instance:
             raise MachineError(f"{name} answers the whole-instance selector, which excludes unit objects")
 
 
-async def check_unit_prune(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_unit_prune(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """A unit's own prune deletes inside its scope and nowhere else.
 
     `unitReduced` drops `bootstrap-extra`, so this proves the unit scope is
@@ -268,13 +277,13 @@ async def check_unit_prune(cp: Machine, settings: dict[str, Any]) -> None:
 
     expect(
         "what survives the unit's own prune",
-        keys(await inventory(cp, settings, environment, unit)),
+        keys(await inventory(api, settings, environment, unit)),
         keys({("ConfigMap", namespace, "bootstrap")}),
     )
 
     expect(
         "the instance after the unit's prune",
-        keys(await inventory(cp, settings, environment)),
+        keys(await inventory(api, settings, environment)),
         keys(
             {
                 ("Namespace", "none", namespace),
@@ -288,7 +297,7 @@ async def check_unit_prune(cp: Machine, settings: dict[str, Any]) -> None:
     )
 
 
-async def check_idempotent(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_idempotent(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """The same generation applied twice changes nothing.
 
     Compared by resourceVersion, which the API server bumps on any write --
@@ -308,9 +317,9 @@ async def check_idempotent(cp: Machine, settings: dict[str, Any]) -> None:
     def only_inert(inventoried: dict[tuple[str, str, str], str]) -> dict[tuple[str, str, str], str]:
         return {key: value for key, value in inventoried.items() if key[0] in inert}
 
-    before = only_inert(await inventory(cp, settings, settings["environment"]))
+    before = only_inert(await inventory(api, settings, settings["environment"]))
     await apply(cp, settings, "gen1", settings["environment"])
-    after = only_inert(await inventory(cp, settings, settings["environment"]))
+    after = only_inert(await inventory(api, settings, settings["environment"]))
 
     expect("a second apply of gen1 rewrote objects", after, before)
     print(f"[kubeapply] {len(before)} objects unchanged by a second apply", flush=True)
@@ -341,7 +350,7 @@ def cache_report(output: str) -> dict[str, int]:
     raise MachineError(f"no 'apply cache' line in:\n{output}")
 
 
-async def check_assume_unchanged(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_assume_unchanged(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """`--assume-unchanged` against a real API server: both routes to a skip.
 
     Nothing else here can answer this.  The unit tests describe the gate
@@ -383,14 +392,15 @@ async def check_assume_unchanged(cp: Machine, settings: dict[str, Any]) -> None:
     # would take the cold route again, and a write under a manager that route
     # allows would never be seen.
     expect("skips still decided by the rendered hash", warm["cold"], 0)
-    settled = await inventory(cp, settings, environment)
+    settled = await inventory(api, settings, environment)
 
     # Somebody else writes one object.  Only its resourceVersion moves -- the
     # bytes `ekn` sent are still what this machine recorded, and an annotation
     # nobody declares survives a server-side apply -- so that version is the
     # only thing left that can tell the next run to send it.
-    await kubectl(cp, f"annotate configmap settings --namespace {namespace} kubeapply.test/edited=yes")
-    moved = {key for key, version in (await inventory(cp, settings, environment)).items() if settled[key] != version}
+    edited_map = await ConfigMap.get("settings", namespace=namespace, api=api)
+    await edited_map.annotate({"kubeapply.test/edited": "yes"})
+    moved = {key for key, version in (await inventory(api, settings, environment)).items() if settled[key] != version}
 
     edited = cache_report(await apply(cp, settings, "gen1", environment, assume_unchanged=True))
 
@@ -407,7 +417,7 @@ async def check_assume_unchanged(cp: Machine, settings: dict[str, Any]) -> None:
     )
 
 
-async def check_prune(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_prune(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """gen2 drops one ConfigMap and one WidgetPart, and only those go.
 
     The WidgetPart is the half worth having.  Pruning lists a kind back
@@ -420,7 +430,7 @@ async def check_prune(cp: Machine, settings: dict[str, Any]) -> None:
 
     expect(
         "what survives gen2",
-        keys(await inventory(cp, settings, settings["environment"])),
+        keys(await inventory(api, settings, settings["environment"])),
         keys(
             {
                 ("Namespace", "none", namespace),
@@ -435,7 +445,7 @@ async def check_prune(cp: Machine, settings: dict[str, Any]) -> None:
 
     expect(
         "the other environment after a prune",
-        keys(await inventory(cp, settings, settings["otherEnvironment"])),
+        keys(await inventory(api, settings, settings["otherEnvironment"])),
         keys(
             {
                 ("Namespace", "none", settings["otherNamespace"]),
@@ -451,7 +461,7 @@ async def check_prune(cp: Machine, settings: dict[str, Any]) -> None:
     # cluster that is ArgoCD and the CNI.
     expect(
         "the deployment unit after a whole-instance prune",
-        keys(await inventory(cp, settings, settings["environment"], settings["unit"])),
+        keys(await inventory(api, settings, settings["environment"], settings["unit"])),
         keys(
             {
                 ("ConfigMap", namespace, "bootstrap"),
@@ -461,7 +471,7 @@ async def check_prune(cp: Machine, settings: dict[str, Any]) -> None:
     )
 
 
-async def check_prune_gap(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_prune_gap(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """The documented limitation, as it behaves rather than as it should.
 
     `apply_and_prune` scans only the kinds the current apply touches, so a
@@ -480,7 +490,7 @@ async def check_prune_gap(cp: Machine, settings: dict[str, Any]) -> None:
     expect(
         "what survives gen3 -- see this test's docstring, which explains why"
         " the wanted list below still holds a WidgetPart",
-        keys(await inventory(cp, settings, settings["environment"])),
+        keys(await inventory(api, settings, settings["environment"])),
         keys(
             {
                 ("Namespace", "none", namespace),
@@ -497,7 +507,7 @@ async def check_prune_gap(cp: Machine, settings: dict[str, Any]) -> None:
     print("[kubeapply] the prune gap still behaves as documented", flush=True)
 
 
-async def check_probe(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_probe(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """An admission policy holds what comes after it until it acts.
 
     The never-passing probe goes first, on a cluster that has never seen the
@@ -513,20 +523,18 @@ async def check_probe(cp: Machine, settings: dict[str, Any]) -> None:
     # The error arrives wrapped at the terminal width.
     if "MutatingAdmissionPolicyBinding/ekn-probe did not come into effect within 20s" not in " ".join(out.split()):
         raise MachineError("the failed apply does not name the binding and its bound")
-    rc = (await cp.execute(f"kubectl get deployment mutated --namespace {namespace}")).returncode
-    expect("whether the held Deployment was sent", rc != 0, True)
+    expect("the held Deployment", await get(api, "deployments", "mutated", namespace), None)
 
     out = await apply(cp, settings, "probed", environment, ready_seconds=120)
     if "waiting for it to come into effect" not in out:
         raise MachineError("the apply did not probe the binding")
-    mutated = await get_json(cp, f"get deployment mutated --namespace {namespace}")
-    expect("the policy's label on the Deployment", mutated["metadata"]["labels"].get(label), "yes")
-    rc = (await cp.execute(f"kubectl get deployment kappy-probe --namespace {namespace}")).returncode
-    expect("whether the probe's dry-run stored its object", rc != 0, True)
+    mutated = await Deployment.get("mutated", namespace=namespace, api=api)
+    expect("the policy's label on the Deployment", raw(mutated)["metadata"]["labels"].get(label), "yes")
+    expect("the object of the probe's dry-run", await get(api, "deployments", "kappy-probe", namespace), None)
     print("[kubeapply] the probe held the Deployment until the policy acted", flush=True)
 
 
-async def check_converge(cp: Machine, settings: dict[str, Any]) -> None:
+async def check_converge(api: Api, cp: Machine, settings: dict[str, Any]) -> None:
     """`--converge` applies through `converge_direct`, probe and prune included.
 
     The policy is in effect already, so the probe passes at once; what this
@@ -535,15 +543,15 @@ async def check_converge(cp: Machine, settings: dict[str, Any]) -> None:
     while the apply runs.
     """
     namespace = settings["probeNamespace"]
-    await cp.succeed(f"kubectl delete deployment mutated --namespace {namespace} --wait")
+    await delete(await Deployment.get("mutated", namespace=namespace, api=api), cp)
     out = await apply(cp, settings, "probed", settings["probeEnvironment"], ready_seconds=120, converge=True)
     # A failed object exits non-zero, which `apply` already refuses.
     if "converging" not in out:
         raise MachineError("the apply did not take the converging path")
-    mutated = await get_json(cp, f"get deployment mutated --namespace {namespace}")
+    mutated = await Deployment.get("mutated", namespace=namespace, api=api)
     expect(
         "the policy's label after a converging apply",
-        mutated["metadata"]["labels"].get(settings["mutatedLabel"]),
+        raw(mutated)["metadata"]["labels"].get(settings["mutatedLabel"]),
         "yes",
     )
     print("[kubeapply] a converging apply recreated the Deployment through the policy", flush=True)
@@ -557,20 +565,18 @@ async def test(vms: Machines) -> None:
     )
 
     cp = await bring_up(vms)
+    api = await cluster(vms)
 
-    await check_first_apply(cp, settings)
-    await check_workload(cp, settings)
-    await check_other_environment(cp, settings)
-    await check_unit_apply(cp, settings)
-    await check_idempotent(cp, settings)
-    await check_assume_unchanged(cp, settings)
-    await check_prune(cp, settings)
-    await check_unit_prune(cp, settings)
-    await check_prune_gap(cp, settings)
-    await check_probe(cp, settings)
-    await check_converge(cp, settings)
+    await check_first_apply(api, cp, settings)
+    await check_workload(api, cp, settings)
+    await check_other_environment(api, cp, settings)
+    await check_unit_apply(api, cp, settings)
+    await check_idempotent(api, cp, settings)
+    await check_assume_unchanged(api, cp, settings)
+    await check_prune(api, cp, settings)
+    await check_unit_prune(api, cp, settings)
+    await check_prune_gap(api, cp, settings)
+    await check_probe(api, cp, settings)
+    await check_converge(api, cp, settings)
 
-    print(
-        "[kubeapply] " + await kubectl(cp, "get all --all-namespaces"),
-        flush=True,
-    )
+    print(f"[kubeapply] {pod_summary(await listed(Pod, api, namespace=kr8s.ALL))}", flush=True)

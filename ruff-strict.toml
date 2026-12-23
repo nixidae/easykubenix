@@ -39,3 +39,9 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 # arguments the thing it stands in for takes, and splitting one to satisfy an
 # argument count makes the test harder to read, not the code better.
 "tests/**" = ["PLR0913"]
+# The Sphinx helpers every source copies from nixidae's `nix/shared/`. Their
+# signatures are docutils' and Sphinx's: a role takes seven arguments, and
+# docutils' `CustomRole` passes `options` and `content` by keyword, so neither
+# goes. Their `noqa` comments are for rules other sources select (SLF001,
+# FBT001), which RUF100 reads as dead here. nixidae/nixidae#1978.
+"nix/shared/*.py" = ["ARG001", "PLR0913", "RUF100"]

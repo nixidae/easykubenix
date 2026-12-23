@@ -33,7 +33,6 @@
                   # produce, so two projects sharing a name on one cluster
                   # delete each other's work.
                   ekn.environment = "example-flake";
-                  deployment.enable = true;
                   deployment.deployBranch = "flake-branch";
                 }
               ];

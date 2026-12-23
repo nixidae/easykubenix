@@ -18,15 +18,16 @@ in the render.
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 from celpy import celtypes
 from celpy.evaluation import CELEvalError
 
-from ekn.schemacel import CelChecker, Unsupported, cel_view, lazy_cel
+from ekn.k8scel.typed import admitted, raw_to_cel
+from ekn.k8scel.values import failure
+from ekn.schemacel import CelChecker, Unsupported, message_text
 from ekn.schemacheck import GroupVersionKind, ObjectRef, Violation, strip_for_check
 
 if TYPE_CHECKING:
@@ -38,9 +39,8 @@ ADMISSION_GROUP = "admissionregistration.k8s.io"
 POLICY = "ValidatingAdmissionPolicy"
 BINDING = "ValidatingAdmissionPolicyBinding"
 
-_VARIABLE = re.compile(r"\bvariables\.(\w+)")
 #: What an admission expression may read that this binds only sometimes.
-_ADMISSION_NAMES = re.compile(r"(?<![.\w])(request|authorizer|oldObject|namespaceObject|params)\b")
+_ADMISSION_NAMES = frozenset({"request", "authorizer", "oldObject", "namespaceObject", "params"})
 
 
 @dataclass(slots=True)
@@ -165,8 +165,8 @@ class _Target:
     def cel(self) -> Any:
         """The object as CEL sees it, built when a binding first matches it."""
         if self._cel is None:
-            view = cel_view(self.schema, self.obj) if self.schema is not None else self.obj
-            self._cel = lazy_cel(view)
+            # A policy reads the JSON object: no types from the schema, and no escaped names.
+            self._cel = raw_to_cel(admitted(self.schema, self.obj) if self.schema is not None else self.obj)
         return self._cel
 
 
@@ -245,6 +245,42 @@ def _namespace_matches(selector: Mapping[str, Any] | None, target: _Target) -> b
     return selector_matches(selector, _as_dict(_metadata(target.namespace).get("labels")))
 
 
+class _Variables(celtypes.MapType):
+    """A policy's `variables`. A read of one that has no value gives an error."""
+
+    __slots__ = ("broken", "unjudged")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.broken: dict[str, CELEvalError | Unsupported] = {}
+        #: The last variable read that this cannot judge.
+        self.unjudged: Unsupported | None = None
+
+    def put(self, name: str, outcome: Any) -> None:
+        dict.__setitem__(self, celtypes.StringType(name), outcome)
+        if isinstance(outcome, CELEvalError | Unsupported):
+            self.broken[name] = outcome
+
+    @override
+    def __getitem__(self, key: Any) -> Any:
+        broken = self.broken.get(key)
+        if isinstance(broken, Unsupported):
+            self.unjudged = broken
+            # Not raised: `true || variables.x` is true.
+            return failure(broken.reason)
+        return broken or super().__getitem__(key)
+
+    @override
+    def get(self, key: Any, default: Any = None) -> Any:
+        return self[key] if key in self else super().get(key, default)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return super().__eq__(other)
+
+    __hash__ = None  # type: ignore[assignment]  # as every dict
+
+
 @dataclass(slots=True)
 class _Evaluation:
     """One binding against one object."""
@@ -253,43 +289,28 @@ class _Evaluation:
     binding: _Binding
     activation: dict[str, Any]
     result: PolicyResult
-    #: Variables that did not evaluate, and why.
-    broken: dict[str, CELEvalError | Unsupported] = field(default_factory=dict)
+    values: _Variables = field(default_factory=_Variables)
 
     def run(self, text: str) -> Any:
-        for name in _VARIABLE.findall(text):
-            if name in self.broken:
-                return self.broken[name]
-        outcome = self.cel.run(text, self.activation)
-        if isinstance(outcome, Unsupported):
-            # celpy names the first undeclared thing it meets, which for
-            # `authorizer.serviceAccount(...).allowed()` is `allowed`.
-            unbound = [name for name in _ADMISSION_NAMES.findall(text) if name not in self.activation]
-            if unbound:
-                return Unsupported(f"unsupported: {unbound[0]}")
+        self.values.unjudged = None
+        outcome = self.cel.run(text, self.activation, unbound=_ADMISSION_NAMES.difference(self.activation))
+        if isinstance(outcome, CELEvalError) and self.values.unjudged is not None:
+            return self.values.unjudged
         return outcome
 
     def variables(self) -> None:
-        values: dict[celtypes.StringType, Any] = {}
-        self.activation["variables"] = celtypes.MapType(values)
+        self.activation["variables"] = self.values
         for variable in _as_list(self.binding.spec.get("variables")):
             spec = _as_dict(variable)
-            name = str(spec.get("name", ""))
-            outcome = self.run(str(spec.get("expression", "")))
-            if isinstance(outcome, CELEvalError | Unsupported):
-                self.broken[name] = outcome
-            else:
-                values[celtypes.StringType(name)] = outcome
-            self.activation["variables"] = celtypes.MapType(values)
+            self.values.put(str(spec.get("name", "")), self.run(str(spec.get("expression", ""))))
 
 
 def _message(evaluation: _Evaluation, validation: Mapping[str, Any], expression: str) -> str:
     if "messageExpression" in validation:
-        outcome = evaluation.run(str(validation["messageExpression"]))
-        # celpy's `+` on two strings gives a plain `str`.
-        if isinstance(outcome, str) and outcome.strip():
-            return str(outcome)
-    return str(validation.get("message") or f"failed expression: {expression}")
+        found = message_text(evaluation.run(str(validation["messageExpression"])))
+        if found is not None:
+            return found
+    return str(validation.get("message") or "").strip() or f"failed expression: {expression.strip()}"
 
 
 def _deny(evaluation: _Evaluation, target: _Target, message: str, *, failure: bool) -> None:
@@ -362,7 +383,7 @@ def _activation(binding: _Binding, target: _Target, operation: str) -> dict[str,
     if target.resource is not None and not target.resource.namespaced:
         activation["namespaceObject"] = None
     elif target.namespace is not None:
-        activation["namespaceObject"] = lazy_cel(target.namespace)
+        activation["namespaceObject"] = raw_to_cel(target.namespace)
     return activation
 
 

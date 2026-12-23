@@ -11,7 +11,7 @@ from celpy.adapter import json_to_cel
 from kr8s.asyncio import Api
 from kr8s.asyncio.objects import APIObject
 
-from ekn.schemacel import lazy_cel
+from ekn.k8scel.typed import raw_to_cel
 from ekn.schemacheck import Catalog, Origin
 from ekn.schemapolicy import check_policies
 from ekn.schemasource import load_installed
@@ -242,14 +242,46 @@ def test_message_expression(catalog: Catalog) -> None:
     assert result.violations[0].message.endswith("denied: name api is not web")
 
 
-def test_a_property_named_like_a_keyword_reads_both_ways(catalog: Catalog) -> None:
+def test_a_property_named_like_a_keyword_is_not_escaped(catalog: Catalog) -> None:
+    """A policy reads the JSON object. Only a CRD's rule, whose `self` has the schema's type, spells `__namespace__`:
+    `LazyObject.CELValue` in k8s.io/apiserver/pkg/admission/conversion.go."""
     validations = [
         {"expression": "object.metadata.namespace == 'default'"},
         {"expression": "object.metadata.__namespace__ == 'default'"},
     ]
     result = check_policies([_policy(validations), _binding(), _service()], catalog)
     assert result.evaluated == 2
-    assert not result.violations
+    assert ["__namespace__" in violation.message for violation in result.violations] == [True]
+
+
+@pytest.mark.parametrize(
+    ("expression", "message"),
+    [
+        ("' spaces around '", "spaces around"),
+        ("'two\\nlines'", "must be web"),
+        ("'  '", "must be web"),
+        ("1", "must be web"),
+        ("object.absent", "must be web"),
+        ("nope(1)", "must be web"),
+    ],
+)
+def test_a_message_expression_that_gives_no_message(catalog: Catalog, expression: str, message: str) -> None:
+    policy = _policy([NAMED_WEB | {"messageExpression": expression}])
+    result = check_policies([policy, _binding(), _service("api")], catalog)
+    assert [v.message.rpartition(": ")[2] for v in result.violations] == [message]
+
+
+def test_what_a_render_cannot_know_does_not_hide_a_decided_result(catalog: Catalog) -> None:
+    variables = [{"name": "user", "expression": "request.userInfo.username"}]
+    validations = [
+        {"expression": "object.metadata.name == 'web' || variables.user == 'admin'"},
+        {"expression": "object.metadata.name == 'web' && request.dryRun"},
+    ]
+    policy = _policy(validations, variables=variables)
+    result = check_policies([policy, _binding(), _service("web")], catalog)
+    assert (result.evaluated, result.violations, result.skipped) == (1, [], {"unsupported: request": 1})
+    result = check_policies([policy, _binding(), _service("api")], catalog)
+    assert (result.evaluated, len(result.violations), result.skipped) == (1, 1, {"unsupported: request": 1})
 
 
 def test_a_resource_with_no_known_name_is_undecided(catalog: Catalog) -> None:
@@ -313,17 +345,17 @@ LAZY_DOCUMENT = {"a": {"b": [{"c": 1}, {"c": 2}], "m": {"k1": "v", "k2": None}},
         "object.a.m.filter(k, object.a.m[k] == 'v') == ['k1']",
     ],
 )
-def test_lazy_cel_reads_as_json_to_cel(expression: str) -> None:
+def test_raw_to_cel_reads_as_json_to_cel(expression: str) -> None:
     environment = celpy.Environment()
     program = environment.program(environment.compile(expression))
     expected = program.evaluate({"object": json_to_cel(LAZY_DOCUMENT)})
-    assert program.evaluate({"object": lazy_cel(LAZY_DOCUMENT)}) == expected
+    assert program.evaluate({"object": raw_to_cel(LAZY_DOCUMENT)}) == expected
 
 
-def test_lazy_cel_leaves_its_source_alone() -> None:
+def test_raw_to_cel_leaves_its_source_alone() -> None:
     document = {"a": {"b": 1}}
     environment = celpy.Environment()
-    environment.program(environment.compile("object.a.b == 1")).evaluate({"object": lazy_cel(document)})
+    environment.program(environment.compile("object.a.b == 1")).evaluate({"object": raw_to_cel(document)})
     assert document == {"a": {"b": 1}}
 
 

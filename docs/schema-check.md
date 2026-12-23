@@ -14,10 +14,12 @@ OpenTofu units below.
    API server still decodes it as ObjectMeta, so the check does too.
 3. **CRD CEL rules.** Each `x-kubernetes-validations` rule runs with `self`
    bound to its schema node. Schema defaults are filled first, as the API
-   server fills them.
+   server fills them. See CEL below.
 4. **ValidatingAdmissionPolicies.** Each binding runs its policy against the
    rendered objects it matches: `matchConstraints`, `matchResources`,
-   `variables`, `matchConditions` and `validations`.
+   `variables`, `matchConditions` and `validations`. `object` is the plain
+   JSON object, as on the API server: a policy reads
+   `object.metadata.namespace`, never `__namespace__`.
 
 ## Where the schemas come from
 
@@ -38,8 +40,9 @@ kind and name replaces the installed one.
 
 ## Where it runs
 
-- `ekn schema-check`: against the cluster, with the yannh fallback.
-  `--offline` reads the pinned spec and reaches no network.
+- `ekn schema-check`: against the cluster that `ekn.clusterUid` names, with
+  the yannh fallback. `--offline` reads the pinned spec and reaches no
+  network.
 - `ekn render --validate`: the offline check on the render. Violations go
   to stderr, and nothing is written.
 - `ekn kubeapply`: the live check, after the cluster fence and before the
@@ -58,10 +61,12 @@ that reads one is skipped and counted, never guessed:
 - `request` and `authorizer`.
 - `params`, when a policy declares a `paramKind`.
 - `oldSelf` in a CRD rule, and `oldObject` in a policy that admits only
-  UPDATE. An apply is evaluated as a CREATE, with `oldObject` null.
+  UPDATE. An apply is evaluated as a CREATE, with `oldObject` null. A rule
+  with `optionalOldSelf: true` does run, with `oldSelf` as
+  `optional.none()`.
 - `namespaceObject`, for a namespace that neither the render nor the cluster
   holds.
-- A Kubernetes CEL extension function that cel-python does not have.
+- A function or a variable that the cluster's Kubernetes does not have.
 
 The log lists every skip by reason. An expression that fails to evaluate is a
 violation, as it is on the API server, unless the policy says
@@ -70,6 +75,44 @@ violation, as it is on the API server, unless the policy says
 The API server also fills defaults on built-in kinds before admission, in Go
 code that no schema describes. A policy expression that reads such a field
 without `has()` can fail here and pass on the server.
+
+## CEL
+
+ekn evaluates CEL with cel-python and adds what Kubernetes adds, in
+`ekn.k8scel`. Every function and macro of Kubernetes 1.34 to 1.37 works,
+except those that ask the cluster's authorizer.
+
+- **Types.** `self` gets its types from the CRD's schema. `type: number` is a
+  double, `format: date-time` is a timestamp, and `format: duration` is a
+  duration. A list with `x-kubernetes-list-type: set` or `map` compares and
+  adds as Kubernetes defines it.
+- **Names.** A property whose name is no CEL identifier has its escaped name:
+  `self.a__dash__b`, `self.__namespace__`.
+- **Messages.** `messageExpression` gives the message of a failed rule, and
+  `fieldPath` its path.
+- **Version.** A live check offers the functions of the cluster's own version.
+  An offline check offers those of 1.37. Only `includes` differs between 1.34
+  and 1.37.
+
+### Where it differs from the API server
+
+- ekn has no CEL type checker. The API server refuses a CRD or a policy whose
+  expression has a type error. ekn evaluates it, and reports a violation only
+  when the evaluation fails.
+- ekn has no cost limit. It refuses to compute with a quantity of more than a
+  million digits.
+- `getHours('Local')` and the like fail. The API server uses the time zone of
+  its own host.
+- The remaining differences are rare values, such as a time zone of 24 hours
+  or more. `DIFFERENT` in `tests/test_celoracle.py` lists each one with its
+  reason.
+
+`tools/celoracle` is a Go program on the API server's own packages.
+`tests/test_celoracle.py` compares ekn with it: every function and macro, each
+expression in `tests/cel/expressions.txt`, and the custom resources in
+`tests/cel/objects.yaml`. A new function of Kubernetes fails the test when the
+program's `k8s.io/apiserver` moves to that version. `nix build --file
+./checks.nix cel-oracle` runs it in the build sandbox.
 
 ## OpenTofu units
 
@@ -94,8 +137,9 @@ or data type that no required provider declares, and a provider that
 
 It runs in four places:
 
-- `ekn tofu plan|apply|destroy`: before the first `tofu init`, for every
-  unit in the chain. `--skip-schema-check` turns it off.
+- `ekn tofu plan|apply|output`: before the first `tofu init`, for every
+  unit in the chain. `--skip-schema-check` turns it off. `ekn tofu destroy`
+  does not run it.
 - `ekn kubeapply`: before the cache push and the first write, for every unit
   that an applied object names in its `ekn.dev/tofu-units` annotation.
   `--skip-schema-check` turns it off.
