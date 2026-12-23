@@ -1,0 +1,14 @@
+[
+  {
+    "image": "proxy:1",
+    "name": "proxy"
+  },
+  {
+    "image": "app:2",
+    "name": "app"
+  },
+  {
+    "image": "logger:1",
+    "name": "logger"
+  }
+]

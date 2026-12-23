@@ -1,0 +1,43 @@
+// The two ways from a configuration to a cluster, and the one to infrastructure.
+// Solid edges: the next step. Dashed edges: store paths.
+digraph ekn_map {
+  rankdir = TB;
+  nodesep = 0.4;
+  ranksep = 0.45;
+  node [shape = box, style = "rounded,filled"];
+
+  chart    [label = "Helm charts\nand YAML files", fillcolor = "#dbeafe"];
+  you      [label = "Your modules", fillcolor = "#dbeafe"];
+
+  merge    [label = "Merge all definitions", fillcolor = "#dcfce7", file = "eval.nix", symbol = "mkInstance"];
+  objects  [label = "One list of objects", fillcolor = "#fef3c7", file = "easykubenix/kubernetes.nix", symbol = "generated"];
+  config   [label = "An OpenTofu\nconfiguration", fillcolor = "#fef3c7", file = "easykubenix/tofu.nix", symbol = "configFile"];
+
+  apply    [label = "ekn kubeapply:\ncheck, then apply", fillcolor = "#dcfce7", file = "ekn/src/ekn/kubeapply.py", symbol = "kubeapply"];
+  deploy   [label = "ekn deploy:\ncheck, then commit", fillcolor = "#dcfce7", file = "ekn/src/ekn/release.py", symbol = "deploy"];
+  tofu     [label = "ekn tofu apply", fillcolor = "#dcfce7", file = "ekn/src/ekn/tofu.py", symbol = "apply"];
+
+  cache    [label = "A Nix cache", shape = cylinder, style = filled, fillcolor = "#fef3c7"];
+  branch   [label = "A Git branch", shape = cylinder, style = filled, fillcolor = "#fef3c7"];
+  engine   [label = "A GitOps engine", fillcolor = "#ede9fe"];
+  cluster  [label = "The cluster", fillcolor = "#ede9fe"];
+  infra    [label = "Machines, networks,\naccounts", fillcolor = "#ede9fe"];
+
+  chart -> merge [label = "objects  "];
+  you -> merge [label = "  objects and settings"];
+  merge -> objects;
+  merge -> config;
+  objects -> apply;
+  objects -> deploy;
+  config -> tofu;
+  config -> deploy;
+  tofu -> infra;
+  apply -> cache [style = dashed];
+  deploy -> cache [style = dashed];
+  apply -> cluster [label = "objects  "];
+  deploy -> branch [label = "  files"];
+  branch -> engine;
+  engine -> cluster;
+  cache -> cluster [style = dashed];
+  { rank = same; apply; deploy; tofu; }
+}

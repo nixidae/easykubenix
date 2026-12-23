@@ -1,0 +1,11 @@
+[
+  {
+    "key": "dedicated",
+    "operator": "Exists"
+  },
+  {
+    "effect": "NoExecute",
+    "key": "spot",
+    "operator": "Exists"
+  }
+]

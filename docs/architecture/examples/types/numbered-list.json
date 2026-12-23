@@ -1,0 +1,10 @@
+[
+  {
+    "command": [
+      "backup",
+      "--verbose",
+      "/data"
+    ],
+    "name": "app"
+  }
+]

@@ -1,0 +1,39 @@
+// A Helm chart, from the repository to the list of objects. All of it happens while Nix evaluates.
+// Solid edges: the next step. Dashed edges: data beside the main path. Red: a failure.
+digraph helm {
+  rankdir = TB;
+  nodesep = 0.45;
+  ranksep = 0.4;
+  node [shape = box, style = "rounded,filled"];
+
+  repo      [label = "The chart\nrepository", fillcolor = "#ede9fe"];
+  release   [label = "Your release:\nchart, values", fillcolor = "#dbeafe"];
+  change    [label = "Another module:\nreplicas = mkForce 3", fillcolor = "#dbeafe"];
+
+  fetch     [label = "Build 1: download the chart,\ncheck its hash", fillcolor = "#dcfce7", file = "easykubenix/pkgs/fetchHelm.nix"];
+  values    [label = "Write the values\nto a file", fillcolor = "#dcfce7", file = "easykubenix/pkgs/chart2yaml.nix", symbol = "valuesJsonFile"];
+  template  [label = "Build 2: helm template", fillcolor = "#dcfce7", file = "easykubenix/pkgs/chart2yaml.nix"];
+  json      [label = "Build 3: YAML to JSON,\nthen Nix reads it", fillcolor = "#dcfce7", file = "easykubenix/lib/parseYamlStream.nix"];
+  transform [label = "Transformers of the release,\nand the Namespace", fillcolor = "#dcfce7", file = "easykubenix/lib/importYaml.nix", symbol = "objects"];
+  merge     [label = "Merge with the definitions\nof all modules", fillcolor = "#dcfce7", file = "easykubenix/kubernetes.nix", symbol = "objects"];
+  crds      [label = "CRDs:\na list, no merge", fillcolor = "#dcfce7", file = "easykubenix/kubernetes.nix", symbol = "crds"];
+  pipeline  [label = "Generators, transformers,\nfilters, hooks", fillcolor = "#dcfce7", file = "easykubenix/kubernetes.nix", symbol = "generatedWithEkn"];
+  result    [label = "The list of objects", fillcolor = "#fef3c7", file = "easykubenix/kubernetes.nix", symbol = "generated"];
+  conflict  [label = "Two values for one field:\nthe evaluation stops", fillcolor = "#fee2e2"];
+
+  release -> values [label = "  replicaCount = 2"];
+  repo -> fetch [style = dashed];
+  release -> fetch [label = "name, version  "];
+  fetch -> template [label = "templates  "];
+  values -> template [label = "  JSON"];
+  template -> json [label = "  YAML: replicas: 2", weight = 5];
+  json -> transform [label = "  a list of objects", weight = 5];
+  transform -> merge [label = "  replicas = 2", weight = 5];
+  transform -> crds;
+  change -> merge;
+  merge -> conflict [color = "#b91c1c"];
+  merge -> pipeline [label = "  replicas = 3", weight = 5];
+  pipeline -> result [weight = 5];
+  crds -> result;
+  { rank = same; change; merge; }
+}

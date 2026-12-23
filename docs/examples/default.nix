@@ -58,7 +58,18 @@ let
     }
   );
 
-  perExample = lib.mapAttrs (_: e: e.check) examples;
+  # The examples of docs/architecture: the evaluation throws when one gives
+  # another result than its page shows.
+  architecture = import ../architecture/examples {
+    inherit sources system pkgs;
+    easykubenix = ekn;
+  };
+
+  perExample = lib.mapAttrs (_: e: e.check) examples // {
+    architecture = pkgs.writeText "easykubenix-architecture-examples" (
+      builtins.toJSON architecture.examples
+    );
+  };
 in
 {
   inherit examples;

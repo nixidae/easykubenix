@@ -1,0 +1,35 @@
+{
+  "apiVersion": "batch/v1",
+  "kind": "CronJob",
+  "metadata": {
+    "annotations": {
+      "ekn.dev/manifest-hash": "sha256:83db119cb47b1aa640ceb564fa002c7a44dbdcb96de7d6d42790abf82b47b1dc"
+    },
+    "labels": {
+      "ekn.dev/deployment-unit": "shop"
+    },
+    "name": "greeting",
+    "namespace": "shop"
+  },
+  "spec": {
+    "jobTemplate": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "/nix/store/5z2yp3ysx8476c8g5w25b0smlgkjvaq3-hello-2.12.3/bin/hello"
+                ],
+                "image": "ghcr.io/example/scratch:1",
+                "name": "hello"
+              }
+            ],
+            "restartPolicy": "Never"
+          }
+        }
+      }
+    },
+    "schedule": "0 8 * * *"
+  }
+}

@@ -1,0 +1,32 @@
+// `ekn deploy`, from the configuration to the engine that applies the branch.
+// Solid edges: the next step. Dashed edges: store paths. Red: a check that refuses.
+digraph gitops {
+  rankdir = TB;
+  nodesep = 0.45;
+  ranksep = 0.38;
+  node [shape = box, style = "rounded,filled"];
+
+  you      [label = "You run\nekn deploy --push", fillcolor = "#dbeafe"];
+  files    [label = "Evaluate, and write each\nobject of a unit as a file", fillcolor = "#dcfce7", file = "ekn/src/ekn/gitops.py", symbol = "file_groups"];
+  try      [label = "Apply the objects to a\ntemporary API server", fillcolor = "#dcfce7", file = "ekn/src/ekn/validation.py", symbol = "validate"];
+  push     [label = "Copy the store paths", fillcolor = "#dcfce7", file = "ekn/src/ekn/cachepush.py", symbol = "push_cache_config"];
+  fetch    [label = "Can a node get\nevery store path?", fillcolor = "#dcfce7", file = "ekn/src/ekn/release.py", symbol = "assert_committed_fetchable"];
+  commit   [label = "Commit the files,\nand push the branch", fillcolor = "#dcfce7", file = "ekn/src/ekn/release.py", symbol = "finalize"];
+
+  stop     [label = "ekn stops, and the\nbranch does not move", fillcolor = "#fee2e2", file = "ekn/src/ekn/release.py", symbol = "ReleaseError"];
+  caches   [label = "The caches", shape = cylinder, style = filled, fillcolor = "#fef3c7"];
+  branch   [label = "The Git branch", shape = cylinder, style = filled, fillcolor = "#fef3c7"];
+  engine   [label = "The GitOps engine", fillcolor = "#ede9fe"];
+  cluster  [label = "The cluster:\nAPI server and nodes", fillcolor = "#ede9fe"];
+
+  you -> files -> try -> push -> fetch -> commit [weight = 5];
+  commit -> branch -> engine [weight = 5];
+  engine -> cluster [weight = 5, label = "  objects"];
+  push -> caches [style = dashed, label = "  closures"];
+  caches -> fetch [style = dashed, label = "  yes or no"];
+  caches -> cluster [style = dashed, label = "  closures"];
+  { rank = same; stop; push; caches; }
+  stop -> push [style = invis];
+  try -> stop [color = "#b91c1c", constraint = false];
+  fetch -> stop [color = "#b91c1c", constraint = false];
+}

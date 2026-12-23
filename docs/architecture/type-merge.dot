@@ -1,0 +1,32 @@
+// What happens to the definitions of one field.
+// Solid edges: the next step. Dashed edges: the same work again, for each part. Red: a failure.
+digraph type_merge {
+  rankdir = TB;
+  nodesep = 0.25;
+  ranksep = 0.4;
+  node [shape = box, style = "rounded,filled"];
+
+  defs     [label = "All definitions of one field,\nfrom every module", fillcolor = "#dbeafe"];
+  settle   [label = "The module system applies mkIf,\nthen keeps the strongest priority", fillcolor = "#ede9fe"];
+  shape    [label = "The easykubenix type looks at\nthe definitions that are left", fillcolor = "#dcfce7", file = "easykubenix/lib/kubeValueType.nix", symbol = "valueType"];
+
+  error    [label = "No shape fits all of them:\nthe evaluation stops", fillcolor = "#fee2e2"];
+  scalar   [label = "Text, number, boolean:\nall must be equal", fillcolor = "#dcfce7", file = "easykubenix/lib/kubeValueType.nix", symbol = "baseType"];
+  list     [label = "List: join them,\nor obey the marker", fillcolor = "#dcfce7", file = "easykubenix/lib/kubeValueType.nix", symbol = "namedListOf"];
+  object   [label = "Attribute set:\nmerge key by key", fillcolor = "#dcfce7", file = "easykubenix/lib/kubeValueType.nix", symbol = "objectType"];
+
+  value    [label = "One value,\nwithout markers", fillcolor = "#fef3c7"];
+
+  defs -> settle [weight = 5];
+  settle -> shape [weight = 5, label = "  what is left, with\l  its markers\l"];
+  shape -> error [color = "#b91c1c"];
+  shape -> scalar;
+  shape -> list;
+  shape -> object;
+  scalar -> value;
+  list -> value;
+  object -> value;
+  object -> settle [style = dashed, constraint = false, label = "each key"];
+  list -> settle [style = dashed, constraint = false, label = "  each entry"];
+  { rank = same; error; scalar; list; object; }
+}

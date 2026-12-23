@@ -1,0 +1,48 @@
+// `ekn kubeapply`, from the configuration to the changed cluster.
+// Solid edges: the next step. Dashed edges: data that a step reads or writes. Red: a check that refuses.
+digraph apply {
+  rankdir = TB;
+  nodesep = 0.4;
+  ranksep = 0.38;
+  node [shape = box, style = "rounded,filled"];
+
+  you      [label = "You run\nekn kubeapply", fillcolor = "#dbeafe"];
+  build    [label = "Evaluate the modules,\nbuild the store paths", fillcolor = "#dcfce7", file = "ekn/src/ekn/eval.py", symbol = "evaluate_kubeapply_config"];
+  push     [label = "Copy the store paths", fillcolor = "#dcfce7", file = "ekn/src/ekn/cachepush.py", symbol = "push_cache_config"];
+  fence    [label = "Is this the right cluster?", fillcolor = "#dcfce7", file = "ekn/src/ekn/clusterfence.py", symbol = "require"];
+  schema   [label = "Does each object\nfit its schema?", fillcolor = "#dcfce7", file = "ekn/src/ekn/schemagate.py", symbol = "check_schemas_live"];
+  secrets  [label = "Put the secrets in", fillcolor = "#dcfce7", file = "ekn/src/ekn/seeds.py", symbol = "resolve"];
+  fetch    [label = "Can a node get\nevery store path?", fillcolor = "#dcfce7", file = "ekn/src/ekn/storecheck.py", symbol = "assert_fetchable"];
+  apply    [label = "Apply, group by group", fillcolor = "#dcfce7", file = "ekn/src/ekn/engine.py", symbol = "apply_and_prune"];
+  prune    [label = "With --prune:\ndelete what is gone", fillcolor = "#dcfce7", file = "ekn/src/ekn/engine.py", symbol = "prune_generation"];
+
+  caches   [label = "The caches", shape = cylinder, style = filled, fillcolor = "#fef3c7"];
+  ask      [label = "The API server\nof the cluster", fillcolor = "#ede9fe"];
+  cluster  [label = "The objects\nin the cluster", shape = cylinder, style = filled, fillcolor = "#fef3c7"];
+  stop     [label = "ekn stops,\nand applies nothing", fillcolor = "#fee2e2", file = "ekn/src/ekn/errors.py", symbol = "EknError"];
+
+  // The same caches again, so that the edge to their reader crosses nothing.
+  asked    [label = "The caches", shape = cylinder, style = filled, fillcolor = "#fef3c7"];
+
+  { rank = same; caches; push; }
+  { rank = same; fetch; asked; }
+  { rank = same; fence; ask; }
+  { rank = same; stop; secrets; }
+  { rank = same; cluster; apply; }
+
+  you -> build -> push [weight = 9];
+  push -> fence -> schema -> secrets -> fetch -> apply -> prune [weight = 9];
+
+  push -> caches [style = dashed, label = "closures"];
+  fence -> ask [dir = back, style = dashed, label = "identity"];
+  ask -> schema [style = dashed, constraint = false, label = "  schemas"];
+  fetch -> asked [dir = back, style = dashed, label = "yes or no"];
+  caches -> ask -> asked -> cluster [style = invis];
+  apply -> cluster [style = dashed, label = "objects"];
+  prune -> cluster [style = dashed, constraint = false];
+
+  stop -> secrets [dir = back, color = "#b91c1c"];
+  fence:w -> stop [color = "#b91c1c"];
+  schema -> stop [color = "#b91c1c"];
+  fetch -> stop [color = "#b91c1c", constraint = false];
+}

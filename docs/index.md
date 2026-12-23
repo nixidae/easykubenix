@@ -37,3 +37,10 @@ options-root
 schema-check
 changelog
 ```
+
+```{toctree}
+:maxdepth: 1
+:caption: Explanation
+
+architecture/index
+```

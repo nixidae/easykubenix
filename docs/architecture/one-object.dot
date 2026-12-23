@@ -1,0 +1,29 @@
+// How definitions from several modules become one object of the manifest.
+// Solid edges: the next step.
+digraph one_object {
+  rankdir = TB;
+  nodesep = 0.4;
+  ranksep = 0.4;
+  node [shape = box, style = "rounded,filled"];
+
+  chart    [label = "The objects of\na Helm chart", fillcolor = "#dbeafe"];
+  module   [label = "Your module's\nchange", fillcolor = "#dbeafe"];
+  place    [label = "One place for each object:\nnamespace, kind, name", fillcolor = "#dcfce7", file = "easykubenix/kubernetes.nix", symbol = "objects"];
+  known    [label = "Fields with an option:\napiVersion, kind, metadata", fillcolor = "#dcfce7", file = "easykubenix/kubernetes.nix", symbol = "metadata"];
+  free     [label = "All other fields:\nthe Kubernetes value type", fillcolor = "#dcfce7", file = "easykubenix/lib/kubeValueType.nix", symbol = "valueType"];
+  merged   [label = "One merged object,\nwithout markers", fillcolor = "#fef3c7"];
+  late     [label = "Generators, transformers\nand filters: functions, no types", fillcolor = "#dcfce7", file = "easykubenix/kubernetes.nix", symbol = "generatedWithEkn"];
+  crds     [label = "CRDs from the chart:\nno types", fillcolor = "#dcfce7", file = "easykubenix/kubernetes.nix", symbol = "crds"];
+  manifest [label = "The manifest", fillcolor = "#fef3c7", file = "easykubenix/internal.nix", symbol = "manifestJSON"];
+
+  chart -> place;
+  module -> place;
+  place -> known [label = "defaults from\nthe place  "];
+  place -> free [label = "  spec, data, ..."];
+  known -> merged;
+  free -> merged;
+  merged -> late -> manifest;
+  chart -> crds [constraint = false];
+  crds -> manifest;
+  { rank = same; crds; late; }
+}

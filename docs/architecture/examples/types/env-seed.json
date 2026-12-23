@@ -1,0 +1,14 @@
+{
+  "apiVersion": "v1",
+  "kind": "Secret",
+  "metadata": {
+    "annotations": {
+      "ekn.dev/env-0": "REPO_PASSWORD"
+    },
+    "name": "repository",
+    "namespace": "argocd"
+  },
+  "stringData": {
+    "password": "$ekn:env:REPO_PASSWORD"
+  }
+}
