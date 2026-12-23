@@ -27,8 +27,8 @@ let
   checked = lib.asserts.checkAssertWarn config.assertions config.warnings;
 
   # A JSON value, recursively. Deliberately not `ekn.lib.kubeValueType`: that
-  # one also accepts an attrset keyed by `name` wherever a list of named
-  # things would go, which is a Kubernetes shape and means nothing here.
+  # one also accepts markers such as `lib.mkNamedList`, which patch the lists
+  # of a Kubernetes object and mean nothing here.
   #
   # `lib.types.anything` would merge these too, but it merges an attrset by
   # recursing into every key looking for mkIf/mkMerge markers, and a provider

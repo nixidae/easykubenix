@@ -92,7 +92,7 @@ let
       furo = [ ];
     };
 
-    # `caBundle` is not optional. `internal.nix` and `lib/parseYamlStream.nix`
+    # `caBundle` is not optional. `internal.nix` and `lib/serialiseYaml.nix`
     # run this program inside a Nix build sandbox, which sets `SSL_CERT_FILE` to
     # a path that deliberately does not exist -- and `ekn` imports pygit2, which
     # initialises OpenSSL at import and refuses to start with no trust store.
@@ -315,8 +315,8 @@ let
     # `ekn.gitOpsTarget`/`gitopsTargets`) -- same word, three unrelated
     # meanings in this codebase, kept in separate namespaces. Built from
     # this repository's own `ekn/` source (see `eknCli` above); an
-    # internal build-time tool for `internal.nix` and for
-    # parseYamlStream.nix's IFD fallback below.
+    # internal build-time tool for `internal.nix`, `validation.nix` and
+    # `tofu.nix`.
     eknPackage = eknCli;
     # Helper functions for consuming modules, distinct from `object.ekn`
     # (GitOps-routing metadata on rendered Kubernetes objects, see
@@ -374,12 +374,11 @@ let
         # controller-specific knowledge here, kept as an opt-in helper so
         # `gitOps.targets` itself stays neutral. See argocdTrackingId.nix.
         argocdTrackingId = import ./easykubenix/lib/argocdTrackingId.nix { inherit lib; };
-        # Recursive JSON-ish value type (drop-in replacement for
-        # `pkgs.formats.json{}.type`/`settingsFormat.type`) that also
-        # accepts an attrset-keyed-by-`name` shorthand anywhere a list
-        # of named things (containers, ownerReferences, ...) would go,
-        # merged via ordinary `attrsOf` semantics and always emitted
-        # back out as a real list. See kubeValueType.nix.
+        # A recursive JSON value type, for use in place of
+        # `(pkgs.formats.json { }).type`. It also accepts the markers of
+        # lib/default.nix (`mkNamedList` and the others) and gives back
+        # plain lists. An attribute set without a marker is never a list.
+        # See kubeValueType.nix.
         kubeValueType = import ./easykubenix/lib/kubeValueType.nix { inherit lib; };
         # The YAML-stream parser, used by importyaml.nix and helm.nix so
         # neither reaches for a reader of its own. One reader, go-yaml, in a
@@ -402,8 +401,8 @@ let
         # and near-identical downstreams, which is how one gained a hook the
         # other lacked. See importYaml.nix.
         inherit importYaml importHelm;
-        # The write direction, same dispatch (primop path + `ekn
-        # _jsonToYAML` derivation fallback). Drop-in for
+        # The write direction: the primop under `ekn`, and a derivation that
+        # runs `ekn _jsonToYAML` elsewhere. Drop-in for
         # `builtins.toYAML`, which is a primop `ekn` registers
         # (ekn/src/ekn/nixyaml.py) and therefore absent under stock Nix -- a consumer calling it directly
         # cannot be evaluated by plain `nix eval` at all, it dies with

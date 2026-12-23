@@ -69,12 +69,15 @@ in
                   applied in order. Passed straight through to
                   `ekn.lib.importHelm` and on to `ekn.lib.importYaml`, where
                   the semantics are documented -- they run before the CRD split
-                  and before the objects are grouped by namespace, they see
-                  CRDs, and a marker is safe in one.
+                  and before the objects are grouped by namespace, and they
+                  see CRDs.
 
-                  This replaced a per-object `overrides` option. `map f`
-                  expresses that, so the two hooks bought nothing but an
-                  ordering rule to remember.
+                  Return plain values. A marker such as `mkNamedList` or
+                  `mkIfExists` replaces the chart's value here and does not
+                  change it, with no error (nixidae/nixidae#2136). Use a marker
+                  in `kubernetes.objects`.
+
+                  `map f` changes each object.
                 '';
                 type = lib.types.listOf (types.functionTo (lib.types.listOf lib.types.attrs));
                 default = [ ];

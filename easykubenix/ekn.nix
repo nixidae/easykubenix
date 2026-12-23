@@ -505,8 +505,9 @@ in
 
         `ekn` passes the JSON manifest of the objects this apply will send as
         the first argument, and in `EKN_MANIFEST`. It is the objects
-        themselves, so a `--target` slice is the slice and a seeded Secret
-        carries its resolved value. `EKN_ENVIRONMENT` holds
+        themselves, so a `--target` slice is the slice. A seeded Secret
+        still has its `$ekn:env:` reference, and a SOPS-encrypted object is
+        still encrypted. `EKN_ENVIRONMENT` holds
         `ekn.environment`, and `EKN_TARGET` the `--target` names joined by
         commas, or the empty string for a whole-instance apply.
 

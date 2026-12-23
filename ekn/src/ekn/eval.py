@@ -1419,8 +1419,9 @@ async def evaluate_cache_config(
     whose context was stripped is not realised by that build, and
     `push_closure_to_store` says so rather than pushing a smaller set.
 
-    `kubernetes.generated` is a superset of a `--target` slice, so this can
-    push more than one apply needs. That is the safe direction.
+    The manifest is `kubernetes.generated`. It has no raw file and no object of
+    a unit with its own `modules`, so a path that only those name is not in the
+    answer (nixidae/nixidae#2129).
     """
     async with _evaluator() as eval_:
         proxy = await _resolve_proxy(eval_, instance)

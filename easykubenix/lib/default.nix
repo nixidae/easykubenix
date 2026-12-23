@@ -39,7 +39,7 @@ self: lib: rec {
     stampManifestHash
     ;
 
-  # The three markers use `_type`. This is the tag that the module system uses
+  # The four markers use `_type`. This is the tag that the module system uses
   # for its own directives. `mkIf`, `mkMerge` and `mkOverride` all use it.
   # Nixpkgs ignores a `_type` value that it does not know. Such a value goes
   # through `dischargeProperties` and `pushDownProperties` without a change.
@@ -69,8 +69,8 @@ self: lib: rec {
   # Remove the marker. This gives the bare attribute set of entries.
   stripListMarker = value: lib.removeAttrs value [ "_type" ];
 
-  # Search a value for any of the four markers: `mkNamedList`,
-  # `mkNumberedList`, `mkReplaceList` and `mkIfExists`.
+  # Search a value for a list marker or `mkIfExists`. It does not find
+  # `mkUntyped`, nor nixpkgs' own `mkForce` (nixidae/nixidae#2115).
   # `ekn.lib.kubeValueType` and `conditionalAttrsOf` resolve a marker when they
   # merge an option. Thus a marker can only stay in a value that goes around
   # both, such as an entry of `kubernetes.crds`. Such a marker would reach the
@@ -162,6 +162,8 @@ self: lib: rec {
   # It keeps the order of the elements.
   # All keys must be integer strings, for example "0", "5" or "100".
   # Thus a sort of the keys by number gives the list again, with no data loss.
+  # A leading zero passes the check here and fails in the merge
+  # (nixidae/nixidae#2118).
   #
   # `mkNumberedList` does not require attribute-set values, but `mkNamedList`
   # does. An index is also correct for a scalar value. This lets you override

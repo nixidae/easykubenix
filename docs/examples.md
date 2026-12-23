@@ -22,7 +22,7 @@ The generated manifest will contain 5 items with `apiVersion`, `kind`, and
 (named-lists)=
 ## Named Lists
 
-Demonstrates the `mkNamedList`, `mkNumberedList` and `mkReplaceList` helpers for
+Demonstrates the `mkNamedList`, `mkReplaceList` and `mkReplaceWhere` helpers for
 overriding container lists, environment variables and flags without writing the
 whole list again.
 
@@ -30,11 +30,12 @@ whole list again.
 :language: nix
 ```
 
-`initContainers` use `mkNumberedList`, which addresses an entry by its index.
-Regular `containers` and `env` entries use `mkNamedList`, which addresses an
-entry by its `name` attribute. The container's `args` use `mkReplaceList`, which
-addresses an element by the start of its own value. All three keep the order of
-the entries that a plain list already defines.
+The `containers` and `env` entries use `mkNamedList`, which addresses an entry by
+its `name` attribute. The container's `args` use `mkReplaceList`, which addresses
+an element by the start of its own value. The `tolerations` use `mkReplaceWhere`,
+which addresses an element with a function. `initContainers` is a plain list. To
+change one entry of such a list by its index, use `mkNumberedList`. No helper
+moves the entries that a plain list already defines.
 
 `mkReplaceList` is for a list whose elements have neither a `name` nor an index
 that survives the next chart version, which is what a container's `args` is. The
@@ -137,11 +138,17 @@ chart resurrects the object the chart stopped shipping, as a fragment with no
 containers. A conditional definition contributes only when an ordinary
 definition for that exact key survives; otherwise it contributes nothing.
 
+A `lib.mkDefault` definition of the same key does not survive beside a
+conditional one, so the key disappears (nixidae/nixidae#2113). Put the marker one
+level higher.
+
 `kubernetes.objects` is conditional at the namespace, the Kind and the object
-name, and an object's own fields are conditional too. So the rule holds at
-every level: a conditional namespace that exists still adds children to
-itself, and a conditional Kind that does not exist creates neither itself nor
-anything under it.
+name. The fields of an object that have no option, such as `spec`, are
+conditional too, at every level below them. A conditional namespace that exists
+still adds children to itself, and a conditional Kind that does not exist creates
+neither itself nor anything under it. `apiVersion`, `kind`, `metadata` with its
+name, labels and annotations, and the entries of a named list do not accept the
+marker.
 
 `mkIfExistsAtPath "namespace.Kind.name" value` is the path form, and all three
 levels must exist. Pass a list, `[ "namespace" "Kind" "name" ]`, for a key that
@@ -156,8 +163,9 @@ only other markers define.
 ## Helm Charts
 
 Integrates an external Helm chart (`ingress-nginx`) into the easykubenix
-module tree. Chart objects are injected into the `kubernetes.objects` namespace
-and run through the same transformer/generator pipeline.
+module tree. The objects of the chart go into `kubernetes.objects`, and through
+the same generators, transformers and filters as your own. Only the CRDs do not:
+they go to `kubernetes.crds`.
 
 ```{literalinclude} ./examples/helm/default.nix
 :language: nix

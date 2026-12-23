@@ -30,7 +30,7 @@ let
   # Single switch for every chart's CRD handling: `true` routes CRDs through
   # `kubernetes.crds` (bypasses kubernetes.objects' per-object submodule
   # typing entirely); `false` folds them into `resources` like any other
-  # object, so they get full settingsFormat.type checking/mergeability.
+  # object, so `kubeValueType` checks and merges them.
   # Measured cost of `false` on the dynamist environment (371 objects, 78
   # CRDs): ~12% slower render (~11.4s -> ~12.8s wall), structurally
   # identical output either way. Flip this one flag to switch every module
@@ -80,7 +80,7 @@ let
   # without complaint. The Go side refuses and names the document.
   #
   # CustomResourceDefinitions carry enormous OpenAPI schemas. Forcing them
-  # through kubernetes.resources' per-object submodule (settingsFormat.type's
+  # through kubernetes.resources' per-object submodule (`kubeValueType`'s
   # recursive value-checking) costs measurably more eval time (see
   # `crdsBypassTyping` above), so `--crd-split` files them separately for a
   # caller to route through `kubernetes.crds`, which skips that machinery.

@@ -11,9 +11,10 @@ value for:
 A release with a `namespace` also creates that Namespace.
 
 `fetchHelm` downloads the chart with a fixed hash. A chart in a Git repository
-works too: `chart` takes any directory. The build of the configuration runs
-`helm template`, so an evaluation needs a Nix that can build
-(import from derivation).
+works too: `chart` takes any directory. The evaluation runs `helm template` in a
+build and reads the result, so it needs a Nix that can build during an
+evaluation (import from derivation). [](../architecture/helm.md) follows a
+chart through these steps.
 
 ## Change what the chart produces
 

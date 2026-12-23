@@ -947,9 +947,8 @@ in
     crds = lib.mkOption {
       # `types.attrs` never recurses into a value's content (just checks
       # `isAttrs` on each list element) -- unlike `kubernetes.objects`'
-      # per-object submodule, whose freeformType is ekn.lib.kubeValueType (a
-      # real recursive JSON-schema-shaped type: nullOr(oneOf[bool int float
-      # str path (attrsOf ...) (listOf ...)])). Profiling `ekn render` on a
+      # per-object submodule, whose freeformType is ekn.lib.kubeValueType, a
+      # recursive `oneOf` over every JSON shape. Profiling `ekn render` on a
       # CRD-heavy environment showed nixpkgs lib.types' `either`/`oneOf`
       # v2-merge-coherence machinery (types.nix's `merge`/`functor`/
       # `checkV2MergeCoherence`) accounting for ~86% of inclusive eval time,

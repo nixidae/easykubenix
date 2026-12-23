@@ -36,11 +36,10 @@
   # also sees CRDs, which a namespace transformer needs in order to leave them
   # alone.
   #
-  # A marker is safe here. This output passes through `kubernetes.resources`,
-  # whose freeform type is `kubeValueType`, so `namedListOf` resolves an
-  # `mkNamedList` when it merges. That is the opposite of the rule for
-  # `kubernetes.transformers`, which runs past the type -- see
-  # `needsMarkerPass` in kubernetes.nix.
+  # A marker here merges, because the output passes through
+  # `kubernetes.resources`. But the transformer has replaced the value that the
+  # marker should change: `mkIfExists` removes the field, and `mkNamedList`
+  # keeps only its own entries. nixidae/nixidae#2136.
   transformers ? [ ],
   # Route CustomResourceDefinitions to `kubernetes.crds` instead of
   # `kubernetes.resources`.

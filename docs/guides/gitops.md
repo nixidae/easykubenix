@@ -34,6 +34,10 @@ An object with no unit is not on the branch. Only `ekn kubeapply` applies it.
 store paths to `ekn.cacheTo`, and commits. The store paths go first, because
 the engine can sync as soon as the branch moves.
 
+`ekn commit` copies no store paths. When `ekn.assertCached` names caches, which
+`ekn.cacheTo` does by default, both commands ask them for each path in the
+files. They stop when a cache does not have one.
+
 Set `deployment.sourceBranch` to also save the source tree of each deploy on a
 second branch.
 

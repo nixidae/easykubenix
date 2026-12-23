@@ -1064,12 +1064,10 @@ _YAML_STREAM_PARSERS: dict[str, Callable[[str], list[JsonValue]]] = {
 class YamlToJson(Command):
     """Parse a YAML document stream on stdin and dump it as a JSON array on stdout.
 
-    Internal: the IFD-derivation fallback importyaml.nix shells out to when
-    the fromYAML11Stream/fromYAMLStream primops aren't registered (plain
-    `nix build`/`nix eval`, not under ekn). Reuses the exact same
-    `ekn.nixyaml` YAML-parsing code the in-process primop path uses, so both paths agree on YAML 1.1 vs 1.2 scalar semantics (e.g. a
-    volume's `defaultMode: 0644` as octal) -- unlike the `yq`-based approach
-    this replaced. Not intended for interactive use.
+    Internal: the `ekn.nixyaml` parsers behind the YAML primops, as a program.
+    The checks in nix/default.nix and tools/yaml2json/fuzz.py compare them with
+    `ekn-yaml2json`, the reader that easykubenix imports YAML with. Not
+    intended for interactive use.
     """
 
     cli_name = "_yamlToJson"

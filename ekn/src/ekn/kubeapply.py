@@ -55,9 +55,9 @@ async def run_pre_apply(
     """Run `ekn.preApplyCommand`, and stop the apply if it fails.
 
     **The manifest is the objects this apply sends, not the whole instance.**
-    A `--target` slice is the slice and a seeded Secret carries its resolved
-    value, so a hook reading store paths out of it sees what is about to be
-    applied rather than what the configuration describes. Issue #5.
+    A `--target` slice is the slice, so a hook that reads store paths out of
+    it sees those that this apply names. Seeds are not resolved yet and SOPS
+    objects are still encrypted: `apply_groups` does both later. Issue #5.
 
     **A non-zero exit always aborts.** A hook that pushes a closure and
     fails, ignored, leaves a cluster pointed at store paths nothing it can
