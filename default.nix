@@ -61,6 +61,8 @@ in
   docs.default = pkgs.python3Packages.callPackage ./nix/docs.nix {
     inherit (demo.passthru) eknDocsEnv;
     inherit optionsJson;
+    # The program: `graphviz` in this scope is the Python library.
+    inherit (pkgs) graphviz;
   };
   ciTestWorkflows.tests = import ./ci/workflows/tests.nix;
 

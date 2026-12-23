@@ -1,6 +1,7 @@
 {
   callPackage,
   cacert,
+  graphviz,
   # A venv with ekn, whose parser the command reference reads, and Sphinx.
   eknDocsEnv,
   # The options pages' JSON. See ../default.nix.
@@ -12,6 +13,9 @@ callPackage ./shared/sphinx-site.nix { } {
   pythonEnv = eknDocsEnv;
   # ekn imports pygit2, which refuses to start with no trust store. The
   # package's setup hook names it.
-  tools = [ cacert ];
+  tools = [
+    cacert
+    graphviz
+  ];
   inherit optionsJson;
 }
