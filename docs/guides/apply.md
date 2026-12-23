@@ -87,3 +87,8 @@ ekn.cacheTo = "ssh-ng://nix@cache.example.com";
 `ekn kubeapply` and `ekn deploy` push each store path that a manifest names,
 and then ask the cache for the whole closure. They stop when a path is
 missing.
+
+A node also needs a signature that it trusts on each path. A pynixd that nixkube
+installs does not sign by default (nixidae/nixidae#2098).
+[The parts in the cluster](https://nixidae.org/nixkube/architecture/cluster.html)
+shows the settings.
