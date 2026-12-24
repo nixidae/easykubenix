@@ -185,6 +185,7 @@ what exists. [Run OpenTofu](../guides/opentofu.md) follows that way.
 | The configuration names no cluster, or another one | `refusing to act`, with the identity of the cluster | The caches |
 | An object breaks its schema | `schema check failed`, with each field | The caches |
 | A variable for a new secret is not set | The missing variables of the first unit that has some | The caches |
+| You change one credential of a secret, and `ekn` cannot read another one of it from the cluster | `cannot preserve a sibling credential`, with the variable to set | The caches |
 | No cache has a path | `are on no substituter`, with the paths | The caches |
 | The API server refuses an object | `apply failed`, with its answer | The cluster has the objects before it. With several units and `--prune`, the units before it are complete, deletions included. |
 | Another deploy in this repository moved the branch | `concurrent deploy detected`, when `deployment.sourceBranch` is set | The caches |

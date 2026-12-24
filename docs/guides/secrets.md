@@ -33,6 +33,11 @@ anything when the cluster has no such object and the variable is not set or is
 empty. When the cluster has the object, you do not need the variable again: the
 apply keeps the live value.
 
+To change a credential, set its variable and apply again. When the object has more
+than one, the others keep their live values. The apply stops before it changes
+anything when it cannot read such a value, for example because someone removed the
+key from the Secret. Set the variable of that one too.
+
 Only `ekn` can fill in the value, so `ekn commit` never writes such an object to
 the branch. The evaluation fails when `ekn.deploymentUnit` routes one to a
 unit. Put it in a unit with `modules`, or in no unit.
