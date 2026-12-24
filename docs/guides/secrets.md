@@ -9,6 +9,9 @@ that.
 | [A variable at apply time](#read-a-variable-at-apply-time) | The first credentials of a cluster, which `ekn kubeapply` applies. |
 | [A SOPS file](#commit-an-encrypted-file) | Secrets on a GitOps branch. |
 
+With [`EKN_TRACEBACK_LOCALS=1`](../command.md#debug-a-crash), the traceback of a
+crash can show the secrets that `ekn` holds in memory.
+
 (read-a-variable-at-apply-time)=
 ## Read a variable at apply time
 
