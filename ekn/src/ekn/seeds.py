@@ -104,6 +104,28 @@ class MissingVariablesError(EknError):
         super().__init__("\n".join(lines))
 
 
+class UnresolvableSeedError(EknError):
+    """A seed update cannot preserve a sibling credential.
+
+    Raised when a variable is set and changed, so the object must be applied,
+    but another seeded field on it is unset and its live value cannot be read
+    back -- a binary value, or a key removed from the live object. Applying
+    would write the literal reference over that credential, or drop the field,
+    so refuse and name it, as the absent-and-unset case does.
+    """
+
+    def __init__(self, unresolvable: list[tuple[SeedAction, list[str]]]) -> None:
+        self.unresolvable = unresolvable
+        lines = ["A seed update cannot preserve a sibling credential.", ""]
+        for action, variables in unresolvable:
+            lines.extend(f"  {variable} is unset and its live value cannot be read back" for variable in variables)
+            lines.append(f"    on {action.identity}")
+            lines.append("")
+        lines.append("Export the variable so its field is written, or remove the")
+        lines.append("seed if the field is gone from the cluster.")
+        super().__init__("\n".join(lines))
+
+
 def is_supplied(variable: str) -> bool:
     """Whether the environment actually supplies a value for `variable`.
 
@@ -231,26 +253,31 @@ def substitute(obj: Manifest, values: dict[str, str]) -> Manifest:
     return result
 
 
-def _with_live_values(obj: Manifest, live: dict[str, str]) -> Manifest | None:
-    """`obj` with each reference replaced by the value already in the cluster.
+def _resolve(obj: Manifest, values: dict[str, str], live: dict[str, str]) -> tuple[Manifest | None, list[str]]:
+    """`obj` with every reference resolved, and the unset ones it could not.
 
-    This is what lets an object whose credential is being left alone still
-    reconcile its other fields. The credential is written back exactly as it
-    was, so the apply is a no-op for that field and an ordinary apply for
-    every other one.
+    A set variable takes its new value; an unset one takes the value the
+    cluster already holds, so the field reconciles without churning the
+    credential and no field is ever applied holding the literal reference.
 
-    Returns None when any seeded field cannot be read back from the live
-    object -- a binary value, or a key somebody removed. Applying then would
-    mean writing a field we cannot reconstruct, and server-side apply would
-    delete it rather than leave it.
+    The second element lists unset variables whose live value cannot be read
+    back -- a binary value, or a key somebody removed from the live object.
+    When it is non-empty the first element is None: applying would write the
+    literal reference over the credential, or drop the field, so there is
+    nothing safe to produce.
     """
     result = obj
+    unreadable: list[str] = []
     for reference in references(obj):
+        if reference.variable in values:
+            result = _set_at(result, reference.path, values[reference.variable])
+            continue
         key = reference.path[-1]
         if key not in live:
-            return None
+            unreadable.append(reference.variable)
+            continue
         result = _set_at(result, reference.path, live[key])
-    return result
+    return (None if unreadable else result, unreadable)
 
 
 async def _live_values(obj: Manifest, api: Api) -> dict[str, str] | None:
@@ -292,6 +319,19 @@ def _would_change(obj: Manifest, live: dict[str, str], values: dict[str, str]) -
         if live.get(key) != values[reference.variable]:
             return True
     return False
+
+
+def _verb_for(obj: Manifest, live: dict[str, str] | None, values: dict[str, str]) -> str:
+    """Which of the four cases a seeded object is in. See `resolve`'s table."""
+    if live is None:
+        return "create"
+    if not values:
+        # The steady state, and where a seed spends its whole life after the
+        # bootstrap.
+        return "skip"
+    if _would_change(obj, live, values):
+        return "update"
+    return "unchanged"
 
 
 class SeedPlan(NamedTuple):
@@ -337,33 +377,46 @@ async def resolve(objects: Iterable[Manifest], *, api: Api) -> SeedPlan:
                         substitutes and updates
     ==================  ==========================  =========================
 
+    The cells are per variable, and one object can hold several references.
+    "update" with one variable set and a sibling unset takes both cells at
+    once: the set field is substituted, and the unset field keeps the live
+    credential, exactly as a pure skip does.
+
     "In cluster, variable unset" is the steady state, not an edge case: a
     seed is exported once, applied once, and dropped, so every apply after
     the bootstrap takes that cell.
 
-    A skipped object is applied with the credential the cluster already
-    holds, NOT with the rendered one and NOT by being dropped. `ssa_apply` is
-    a real server-side apply under field manager `ekn`, and server-side apply
-    deletes fields that manager previously owned and then omits -- so
-    applying the rendered object (whose field still holds the reference)
-    would overwrite the live credential with the literal `$ekn:env:VARNAME`,
-    and omitting the field would delete it. Writing the live value back does
-    neither, and lets every other field of the object reconcile.
+    A seeded object the cluster already holds is applied with the credential
+    the cluster already holds for every field left alone, NOT with the
+    rendered reference and NOT by being dropped. `ssa_apply` is a real
+    server-side apply under field manager `ekn`, and server-side apply deletes
+    fields that manager previously owned and then omits -- so applying the
+    rendered object (whose field still holds the reference) would overwrite
+    the live credential with the literal `$ekn:env:VARNAME`, and omitting the
+    field would delete it. Writing the live value back does neither, and lets
+    every other field of the object reconcile. `_resolve` below does both
+    halves.
 
-    One case still drops the object: the live value cannot be read back, so
-    there is nothing to write. `--prune` then has a live object that this
-    apply did not produce, and deletes a credential nobody can recreate --
-    see `_with_live_values` below.
+    When a field left alone cannot be read back -- a binary value, or a key
+    somebody removed -- there is nothing to write. "skip" and "unchanged" then
+    drop the object, because the only field at stake is one this apply would
+    leave alone anyway. "update" instead raises: the operator supplied a value
+    to rotate, so refusing is better than silently not applying it.
 
     Raises:
         UnwrappedReferenceError: a Secret holds a reference without the
             annotations `ekn.envSeeded` writes.
+        MissingVariablesError: a seeded object is absent and its variables
+            unset, so it cannot be created.
+        UnresolvableSeedError: an update cannot preserve an unset sibling
+            whose live value cannot be read back.
     """
     objects = list(objects)
     refuse_unwrapped(objects)
     planned: list[Manifest] = []
     actions: list[SeedAction] = []
     missing: list[tuple[SeedAction, list[str]]] = []
+    unresolvable: list[tuple[SeedAction, list[str]]] = []
 
     for obj in objects:
         variables = annotated_variables(obj)
@@ -375,49 +428,47 @@ async def resolve(objects: Iterable[Manifest], *, api: Api) -> SeedPlan:
         values = {variable: value for variable in variables if (value := os.environ.get(variable))}
         unset = [variable for variable in variables if variable not in values]
         live = await _live_values(obj, api)
-
-        if live is None:
-            verb = "create"
-        elif not values:
-            # The steady state, and where a seed spends its whole life after
-            # the bootstrap.
-            verb = "skip"
-        elif _would_change(obj, live, values):
-            verb = "update"
-        else:
-            verb = "unchanged"
+        verb = _verb_for(obj, live, values)
 
         action = SeedAction(verb=verb, namespace=namespace, kind=kind, name=name, variables=variables)
         if live is None and unset:
             missing.append((action, unset))
             continue
-        if verb in {"create", "update"}:
+        if verb == "create":
+            # No unset variable here: `live is None` with one aborts above, so
+            # every reference has a value to take.
             planned.append(substitute(obj, values))
-        else:
-            # "skip" and "unchanged" leave the credential alone, but the rest
-            # of the object is ordinary configuration -- a Secret's `url` or
-            # `username` is exactly what somebody edits next and expects to
-            # reconcile. Dropping the whole object freezes those silently.
-            #
-            # So put the value the cluster already holds back into the field
-            # and apply normally: the credential is written back unchanged,
-            # and every other field reconciles. Omitting the field instead
-            # would delete it, because server-side apply under field manager
-            # `ekn` removes what that manager owned and then left out.
-            # `live` is not None here: "skip" and "unchanged" are only
-            # reached when the object was found in the cluster.
-            reconciled = None if live is None else _with_live_values(obj, live)
-            if reconciled is None:
-                # The live value could not be read back -- a binary value, or
-                # the key is gone. Applying now would write a field we cannot
-                # reconstruct, so leave the object out entirely.
-                actions.append(action)
-                continue
-            planned.append(reconciled)
+            actions.append(action)
+            continue
+
+        # "update", "unchanged" and "skip": the object is in the cluster, so
+        # `live` is not None. Set variables take their new value and unset ones
+        # keep the live credential, so the apply is a no-op for every seeded
+        # field left alone and ordinary for the rest -- a Secret's `url` or
+        # `username` is exactly what somebody edits next and expects to
+        # reconcile. No field is ever applied holding the literal reference,
+        # which server-side apply under manager `ekn` would write over the
+        # live credential (nixidae/security#42).
+        resolved, unreadable = _resolve(obj, values, live) if live is not None else (None, [])
+        if resolved is not None:
+            planned.append(resolved)
+            actions.append(action)
+            continue
+        if verb == "update":
+            # A set variable changed, so the object must be applied, but an
+            # unset sibling's live value cannot be read back. Applying would
+            # clobber that credential with the literal reference or drop the
+            # field, so refuse and name it rather than do either silently.
+            unresolvable.append((action, unreadable))
+            continue
+        # "skip" and "unchanged" leave every credential alone, so an unreadable
+        # field means there is nothing to write: leave the object out entirely.
         actions.append(action)
 
     if missing:
         raise MissingVariablesError(missing)
+    if unresolvable:
+        raise UnresolvableSeedError(unresolvable)
 
     return SeedPlan(objects=planned, actions=actions)
 
@@ -547,6 +598,7 @@ __all__ = [
     "SeedPlan",
     "SeedReference",
     "SeedRow",
+    "UnresolvableSeedError",
     "UnwrappedReferenceError",
     "annotated_variables",
     "describe",

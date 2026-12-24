@@ -48,6 +48,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = PROJECT_ROOT / "tests/seed_integration.nix"
 
 VARIABLE = "EKN_TEST_SEED_PASSWORD"
+#: A second seed on the same Secret, exported only at bootstrap. Every later
+#: apply leaves it unset, so an update of the password has an unset sibling to
+#: preserve: nixidae/security#42.
+TOKEN_VARIABLE = "EKN_TEST_SEED_TOKEN"
 SECRET: Manifest = {
     "apiVersion": "v1",
     "kind": "Secret",
@@ -86,16 +90,21 @@ async def cluster() -> AsyncIterator[tuple[Any, list[dict[str, Any]], str]]:
         yield api, objects, c.ekn.environment
 
 
-async def live_password(api: Any) -> str | None:
-    """The password actually stored in the cluster, or None if absent."""
+async def live_field(api: Any, key: str) -> str | None:
+    """A `data` field actually stored in the cluster, decoded, or None."""
     obj = await build_object(dict(SECRET), api)
     try:
         await obj.async_refresh()
     except kr8s.NotFoundError:
         return None
     data = raw_manifest(obj).get("data")
-    encoded = data.get("password") if isinstance(data, dict) else None
+    encoded = data.get(key) if isinstance(data, dict) else None
     return base64.b64decode(encoded).decode() if isinstance(encoded, str) else None
+
+
+async def live_password(api: Any) -> str | None:
+    """The password actually stored in the cluster, or None if absent."""
+    return await live_field(api, "password")
 
 
 async def apply(api: Any, objects: list[dict[str, Any]], environment: str) -> list[Any]:
@@ -126,15 +135,21 @@ async def test_the_seeded_credential_lifecycle(
 
     # --- not in cluster, variable unset: abort, and create nothing ---------
     monkeypatch.delenv(VARIABLE, raising=False)
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
     with pytest.raises(seeds.MissingVariablesError, match=VARIABLE):
         await apply(api, objects, environment)
     assert await live_password(api) is None, "the abort must happen before anything is applied"
 
-    # --- not in cluster, variable set: create with the real value ----------
+    # --- not in cluster, variables set: create with the real values --------
+    # Both seeds are exported for the bootstrap; the token is then dropped and
+    # never exported again, so every later apply has an unset sibling.
     monkeypatch.setenv(VARIABLE, "first-secret")
+    monkeypatch.setenv(TOKEN_VARIABLE, "first-token")
     actions = await apply(api, objects, environment)
     assert [a.verb for a in actions] == ["create"]
     assert await live_password(api) == "first-secret"
+    assert await live_field(api, "token") == "first-token"
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
 
     # --- in cluster, variable unset: skip, and DO NOT clobber --------------
     # The steady state, and the case this file exists for. A seed is exported
@@ -159,10 +174,15 @@ async def test_the_seeded_credential_lifecycle(
     assert await live_password(api) == "first-secret"
 
     # --- in cluster, variable set to a different value: update -------------
+    # The token is unset, so this update has an unset sibling. The rotated
+    # password must land AND the token must keep its live value, never the
+    # literal reference that server-side apply would write over it
+    # (nixidae/security#42).
     monkeypatch.setenv(VARIABLE, "second-secret")
     actions = await apply(api, objects, environment)
     assert [a.verb for a in actions] == ["update"]
     assert await live_password(api) == "second-secret"
+    assert await live_field(api, "token") == "first-token", "the update overwrote an unset sibling credential"
 
     # --- and back to the steady state, on the rotated value ----------------
     monkeypatch.delenv(VARIABLE, raising=False)
@@ -278,8 +298,12 @@ async def test_other_fields_reconcile_while_the_credential_is_left_alone(
     """
     api, objects, environment = cluster
 
+    # Create the Secret with both seeds, then drop the sibling, so the steady
+    # state below has it unset like every post-bootstrap apply.
     monkeypatch.setenv(VARIABLE, "lifecycle-secret")
+    monkeypatch.setenv(TOKEN_VARIABLE, "lifecycle-token")
     await apply(api, objects, environment)
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
     assert await live_password(api) == "lifecycle-secret"
 
     # Edit a non-secret field, and drop the variable -- the steady state.
@@ -324,11 +348,13 @@ async def test_prune_does_not_delete_a_seed_it_could_not_produce(
     api, objects, environment = cluster
 
     monkeypatch.setenv(VARIABLE, "unrecoverable")
+    monkeypatch.setenv(TOKEN_VARIABLE, "unrecoverable-token")
     await apply(api, objects, environment)
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
     assert await live_password(api) == "unrecoverable"
 
-    # Delete the key from the live object. `_with_live_values` now has
-    # nothing to read back, which is what drops the object from the plan.
+    # Delete the key from the live object. `_resolve` now has nothing to read
+    # back for the password, which is what drops the object from the plan.
     secret = await build_object(dict(SECRET), api)
     await secret.async_refresh()
     await secret.async_patch({"data": {"password": None}})

@@ -35,6 +35,13 @@ SEEDED = secret(
     password="$ekn:env:ARGOCD_REPO_PASSWORD",
 )
 
+#: Two references on one object, so an update can set one and leave the other.
+TWO_SEEDED = secret(
+    annotations={"ekn.dev/env-0": "ARGOCD_REPO_PASSWORD", "ekn.dev/env-1": "ESO_TOKEN"},
+    password="$ekn:env:ARGOCD_REPO_PASSWORD",
+    token="$ekn:env:ESO_TOKEN",
+)
+
 
 class FakeObject:
     """Stands in for a kr8s APIObject: either present, or not."""
@@ -183,6 +190,63 @@ class TestResolve:
         plan = await seeds.resolve([SEEDED], api=NO_API)
         assert [a.verb for a in plan.actions] == ["update"]
         assert at(plan.objects[0], "stringData", "password") == "rotated"
+
+    async def test_update_keeps_an_unset_sibling_from_the_cluster(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # One variable is set and rotated, a sibling on the same object is
+        # unset. The sibling must carry the value the cluster already holds,
+        # never the literal reference: server-side apply under manager `ekn`
+        # would otherwise write `$ekn:env:ESO_TOKEN` over the live credential
+        # (nixidae/security#42).
+        state = live_with(password="live-password", token="live-token")
+
+        async def build_object(_spec: dict[str, Any], _api: object) -> FakeObject:
+            return FakeObject(state)
+
+        monkeypatch.setattr(seeds, "build_object", build_object)
+        monkeypatch.setenv("ARGOCD_REPO_PASSWORD", "rotated")
+        monkeypatch.delenv("ESO_TOKEN", raising=False)
+        plan = await seeds.resolve([TWO_SEEDED], api=NO_API)
+        assert [a.verb for a in plan.actions] == ["update"]
+        assert at(plan.objects[0], "stringData", "password") == "rotated"
+        assert at(plan.objects[0], "stringData", "token") == "live-token"
+        assert seeds.REFERENCE_PREFIX not in str(plan.objects[0])
+
+    async def test_unchanged_keeps_an_unset_sibling_from_the_cluster(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A is set to the value the cluster already holds (so nothing changes),
+        # B is unset. `_resolve` owns this path too: A keeps its value, B takes
+        # the live credential, and neither holds the literal reference.
+        state = live_with(password="live-password", token="live-token")
+
+        async def build_object(_spec: dict[str, Any], _api: object) -> FakeObject:
+            return FakeObject(state)
+
+        monkeypatch.setattr(seeds, "build_object", build_object)
+        monkeypatch.setenv("ARGOCD_REPO_PASSWORD", "live-password")
+        monkeypatch.delenv("ESO_TOKEN", raising=False)
+        plan = await seeds.resolve([TWO_SEEDED], api=NO_API)
+        assert [a.verb for a in plan.actions] == ["unchanged"]
+        assert at(plan.objects[0], "stringData", "password") == "live-password"
+        assert at(plan.objects[0], "stringData", "token") == "live-token"
+        assert seeds.REFERENCE_PREFIX not in str(plan.objects[0])
+
+    async def test_update_aborts_when_an_unset_sibling_cannot_be_read_back(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The set variable rotates, so the object must be applied, but the
+        # unset sibling's live value cannot be read back -- a binary value, or
+        # a key removed from the live object. Applying would write the literal
+        # over that credential or drop the field, so refuse and name it
+        # (nixidae/security#42).
+        state = live_with(password="live-password")  # no `token` key
+
+        async def build_object(_spec: dict[str, Any], _api: object) -> FakeObject:
+            return FakeObject(state)
+
+        monkeypatch.setattr(seeds, "build_object", build_object)
+        monkeypatch.setenv("ARGOCD_REPO_PASSWORD", "rotated")
+        monkeypatch.delenv("ESO_TOKEN", raising=False)
+        with pytest.raises(seeds.UnresolvableSeedError, match="ESO_TOKEN"):
+            await seeds.resolve([TWO_SEEDED], api=NO_API)
 
     async def test_a_declared_but_unreferenced_variable_still_reports(self) -> None:
         # The annotation and the reference are written together, so a

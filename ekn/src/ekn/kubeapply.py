@@ -280,7 +280,7 @@ async def apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn k
             for group in cfg.groups:
                 decrypted = [await maybe_decrypt(obj) for obj in group.objects]
                 prepared.append((group, await seeds.resolve(decrypted, api=api)))
-    except (seeds.MissingVariablesError, seeds.UnwrappedReferenceError) as exc:
+    except (seeds.MissingVariablesError, seeds.UnresolvableSeedError, seeds.UnwrappedReferenceError) as exc:
         raise KubeApplyError(str(exc)) from exc
     for _group, plan in prepared:
         seeds.report(plan.actions)
