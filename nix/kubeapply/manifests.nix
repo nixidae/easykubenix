@@ -201,11 +201,20 @@ let
       ];
     };
   };
+
+  # Two credentials on one Secret, so an apply can rotate one and leave the
+  # other unset.
+  credentialsNamespace = "ekn-kubeapply-credentials";
+  passwordVariable = "EKN_KUBEAPPLY_PASSWORD";
+  tokenVariable = "EKN_KUBEAPPLY_TOKEN";
 in
 {
   inherit
     namespace
     otherNamespace
+    credentialsNamespace
+    passwordVariable
+    tokenVariable
     probeNamespace
     mutatedLabel
     ;
@@ -268,6 +277,22 @@ in
     unitReduced = unitWith {
       ConfigMap.bootstrap.data.greeting = "from-unit";
     };
+
+    credentials =
+      { ekn, ... }:
+      {
+        ekn.environment = "kubeapply-credentials";
+        kubernetes.objects = {
+          none.Namespace.${credentialsNamespace} = { };
+          ${credentialsNamespace}.Secret.login = ekn.envSeeded {
+            stringData = {
+              username = "ci";
+              password = ekn.envSeed passwordVariable;
+              token = ekn.envSeed tokenVariable;
+            };
+          };
+        };
+      };
 
     probed = probedWith "yes";
     probedNever = probedWith "never-set";

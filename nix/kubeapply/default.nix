@@ -66,6 +66,19 @@ let
     )
   ) (lib.getAttrs [ "unit" "unitReduced" ] manifests.modules);
 
+  # What `ekn kubeapply` and `ekn clusterdiff` read of an instance, evaluated
+  # here: the guest has no nixpkgs to evaluate the modules with.
+  credentialsInstance = pkgs.writeText "credentials-instance.json" (
+    builtins.toJSON {
+      ekn = { inherit (evals.credentials.config.ekn) environment resourcePriority cacheTo; };
+      deployment = { inherit (evals.credentials.config.deployment) fieldManager handAppliedUnits; };
+      kubernetes = {
+        inherit (evals.credentials.config.kubernetes) generated apiMappings;
+        sopsAgeIdentities = [ ];
+      };
+    }
+  );
+
   # A single control plane. `bring_up` unTaints a one-node cluster, because
   # there is nowhere else to put a Pod.
   #
@@ -93,19 +106,30 @@ vivarium.mkTest {
     script = ./test.py;
     after = [ "boot" ];
   };
+  phases.credentials = {
+    script = ./credentials.py;
+    after = [ "test" ];
+  };
   nodes.cp = node;
   defaults =
     { settings, ... }:
     {
+      # `ekn` decrypts with the `sops` on PATH.
+      environment.systemPackages = [
+        pkgs.sops
+        pkgs.age
+      ];
       vivarium.lateClosure = [
         settings.ekn
         settings.resourcePriority
+        settings.credentialsInstance
       ]
       ++ lib.attrValues settings.manifests;
     };
   settings = {
     ekn = lib.getExe' evals.gen1.passthru.ekn "ekn";
     resourcePriority = "${resourcePriorityFile}";
+    credentialsInstance = "${credentialsInstance}";
     manifests =
       (lib.mapAttrs (_name: eval: "${eval.manifestJSONFile}") evals)
       // (lib.mapAttrs (_name: file: "${file}") unitManifestFiles);
@@ -116,6 +140,9 @@ vivarium.mkTest {
       environment
       otherEnvironment
       unit
+      credentialsNamespace
+      passwordVariable
+      tokenVariable
       probeNamespace
       probeEnvironment
       mutatedLabel
