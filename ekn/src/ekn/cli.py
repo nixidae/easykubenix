@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sys
 from pathlib import Path as _Path
 from typing import TYPE_CHECKING, Literal, NoReturn
@@ -1154,6 +1155,11 @@ class Ekn(AttrCommand):
         sys.stdout.write("\n")
 
 
+#: Set to ``1``, an uncaught error prints the local variables of each frame,
+#: credentials included.
+TRACEBACK_LOCALS = "EKN_TRACEBACK_LOCALS"
+
+
 def ekn_parser() -> argparse.ArgumentParser:
     """The parser of ``ekn``. The command reference renders it."""
     return build_parser(Ekn)
@@ -1177,7 +1183,9 @@ def main() -> None:
     parser = ekn_parser()
     complete(parser)
     command = dispatch(parser, parser.parse_args())
-    rich.traceback.install(show_locals=True)
+    # Off by default: the locals of an apply hold decrypted credentials, and in
+    # CI stderr is the job log (nixidae/security#77).
+    rich.traceback.install(show_locals=os.environ.get(TRACEBACK_LOCALS) == "1")
     # `backend="asyncio"`, named rather than left to the default: `kr8s` and
     # `pygit2` both bring an asyncio-only dependency, so trio is not a choice
     # this program has, and saying so here stops a default change moving it.

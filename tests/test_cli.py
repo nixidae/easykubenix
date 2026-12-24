@@ -1116,6 +1116,29 @@ class TestTheExitCode:
         assert done.returncode != 0, done.stdout + done.stderr
         assert "aborted before commit and push" in done.stderr
 
+    @pytest.mark.parametrize("asked", [False, True])
+    def test_an_uncaught_error_prints_no_locals_unless_asked(
+        self, asked: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An apply's locals hold decrypted credentials (nixidae/security#77)."""
+        monkeypatch.delenv("EKN_TRACEBACK_LOCALS", raising=False)
+        if asked:
+            monkeypatch.setenv("EKN_TRACEBACK_LOCALS", "1")
+        done = self._run(
+            "import sys\n"
+            "from ekn import cli\n"
+            "class Boom:\n"
+            "    async def run(self):\n"
+            "        credential = 'hunter' + str(2)\n"
+            "        raise ConnectionError('the API server went away')\n"
+            "cli.dispatch = lambda parser, args: Boom()\n"
+            "sys.argv = ['ekn', 'deploy']\n"
+            "cli.main()\n"
+        )
+
+        assert "the API server went away" in done.stderr
+        assert ("hunter2" in done.stdout + done.stderr) is asked
+
     def test_a_failure_before_the_command_runs_exits_non_zero(self) -> None:
         """The first case of the issue: `-A` with no `--file` or `--flake`.
 
