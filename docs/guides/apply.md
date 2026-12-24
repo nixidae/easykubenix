@@ -12,7 +12,9 @@ $ ekn --file deployment.nix clusterdiff
 $ ekn --file deployment.nix kubeapply
 ```
 
-`ekn clusterdiff` shows what the apply would change, and changes nothing.
+`ekn clusterdiff` shows what the apply would change, and changes nothing. For an
+object of the kind `Secret` it hides the values of `data` and `stringData`:
+`<redacted: changed>` marks a key whose value would change.
 
 ## Name the cluster
 
