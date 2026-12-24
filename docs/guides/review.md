@@ -5,7 +5,7 @@ Each command here reads the configuration and changes nothing in a cluster.
 | Command | Answers |
 | --- | --- |
 | `ekn render` | Which objects does the configuration produce? |
-| `ekn schema-check` | Does each object fit its schema and the admission policies? |
+| `ekn schema-check` | Does each object fit its schema, the CEL rules of its CRD and the admission policies? |
 | `ekn validate` | Does a real API server accept the objects? |
 | `ekn diff` | What changes on the GitOps branch? |
 | `ekn clusterdiff` | What changes in the live cluster? |

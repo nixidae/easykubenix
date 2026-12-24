@@ -19,7 +19,23 @@ OpenTofu units below.
    rendered objects it matches: `matchConstraints`, `matchResources`,
    `variables`, `matchConditions` and `validations`. `object` is the plain
    JSON object, as on the API server: a policy reads
-   `object.metadata.namespace`, never `__namespace__`.
+   `object.metadata.namespace`, never `__namespace__`. A binding without
+   `Deny` in its `validationActions` gives a warning, not a violation.
+
+## How a failure reads
+
+Each violation is one line: the object, the path in it, and what is wrong. The
+command then exits 1.
+
+```text
+ConfigMap shop/settings (v1): /: Additional properties are not allowed ('stringData' was unexpected)
+Widget shop/demo (example.com/v1): /spec: CEL: minReplicas must not exceed maxReplicas
+Widget shop/half (example.com/v1): /spec: CEL: rule 'self.minReplicas <= self.maxReplicas' failed to evaluate: no such key: maxReplicas
+ConfigMap shop/settings (v1): /: ValidatingAdmissionPolicy 'no-shop' with binding 'deny' denied: not in shop
+```
+
+The log is on stderr. A kind with no schema gives the warning
+`no schema for this kind; not checked`, and does not fail the check.
 
 ## Where the schemas come from
 
@@ -47,6 +63,9 @@ kind and name replaces the installed one.
   to stderr, and nothing is written.
 - `ekn kubeapply`: the live check, after the cluster fence and before the
   first write. `--skip-schema-check` turns it off.
+- `ekn validate` and `ekn deploy`: the offline check, after the temporary API
+  server accepted the objects. Both commands need `ekn.environment`.
+  `ekn deploy --no-verify` skips the API server and the check.
 - `config.validation.schemaCheck`: a Nix build of the offline check. It
   runs in the build sandbox, so it can gate CI.
 
@@ -56,7 +75,7 @@ schemas and CRD rules, `policies` runs the admission policies.
 ## What it cannot know
 
 A render is not a request, so some CEL inputs do not exist. An expression
-that reads one is skipped and counted, never guessed:
+that needs one is skipped and counted, never guessed:
 
 - `request` and `authorizer`.
 - `params`, when a policy declares a `paramKind`.
@@ -68,9 +87,21 @@ that reads one is skipped and counted, never guessed:
   holds.
 - A function or a variable that the cluster's Kubernetes does not have.
 
-The log lists every skip by reason. An expression that fails to evaluate is a
-violation, as it is on the API server, unless the policy says
-`failurePolicy: Ignore`.
+The log lists every skip by reason, in the lines `CEL rules` and
+`admission policies`. Read them when you write a rule: one with a syntax error
+or a misspelled function is skipped too, as `unsupported: syntax` or
+`unsupported: <name>`. The check passes, and the API server refuses the CRD.
+`ekn validate` finds that, because it applies the CRD.
+
+The check does not run these at all:
+
+- The CEL rules of a CRD that is only in the cluster. The objects of its kind
+  are checked against its schema. Put the CRD in the configuration to run its
+  rules.
+- Admission webhooks and `MutatingAdmissionPolicy` objects.
+
+An expression that fails to evaluate is a violation, as it is on the API
+server, unless the policy says `failurePolicy: Ignore`.
 
 The API server also fills defaults on built-in kinds before admission, in Go
 code that no schema describes. A policy expression that reads such a field
@@ -91,8 +122,9 @@ except those that ask the cluster's authorizer.
 - **Messages.** `messageExpression` gives the message of a failed rule, and
   `fieldPath` its path.
 - **Version.** A live check offers the functions of the cluster's own version.
-  An offline check offers those of 1.37. Only `includes` differs between 1.34
-  and 1.37.
+  A check without a cluster offers those of 1.37. Only `includes` differs
+  between 1.34 and 1.37. For a cluster older than 1.34, the check offers the
+  functions of 1.34, so it can accept a rule that the cluster refuses.
 
 ### Where it differs from the API server
 

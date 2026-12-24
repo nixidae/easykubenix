@@ -333,7 +333,8 @@ class SchemaCheck(FencedCommand):
     The schemas of the built-in kinds come from the cluster, or from
     yannh/kubernetes-json-schema when no cluster answers. A CRD in the render
     replaces the cluster's schema for its kinds. The check also runs the CEL
-    rules of the CRDs and each rendered ValidatingAdmissionPolicy.
+    rules of the rendered CRDs, and each ValidatingAdmissionPolicy of the
+    render and of the cluster.
     """
 
     offline: bool = opt(

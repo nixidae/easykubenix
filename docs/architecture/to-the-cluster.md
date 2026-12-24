@@ -96,9 +96,9 @@ writes. A build or a copy that fails also stops `ekn`.
    kubeconfig selects, and compares it with `ekn.clusterUid`. No flag can override
    a wrong cluster.
 4. **Check the objects.** The API server publishes a schema for each of its kinds,
-   and the CRDs in the list bring theirs. `ekn` checks the objects against them, and
-   against the admission policies: rules of the cluster about what it accepts. A
-   kind without a schema gets a warning and no check.
+   and the CRDs in the list bring theirs. `ekn` checks the objects against them,
+   against the CEL rules of these CRDs, and against the admission policies: rules of
+   the cluster about what it accepts. A kind without a schema gets a warning and no check.
    [Schema check](../schema-check.md) says what this finds.
 5. **Put the secrets in.** The configuration contains no secret. An object holds
    the name of a variable, or encrypted values. `ekn` reads the variable or
