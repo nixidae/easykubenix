@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 import anyio.abc
+import httpx
 import kr8s
 import structlog
 from anyio import Path
@@ -425,15 +426,12 @@ class EphemeralControlPlane:
 
         err = ""
         for attempt in range(10):
-            rc, _, err = await exec_capture(
-                "kubectl",
-                "get",
-                "--raw",
-                "/healthz",
-                env=self.env,
-            )
-            if rc == 0:
-                break
+            try:
+                api = await kubeclient.api(kubeconfig=self.kubeconfig)
+                async with api.call_api("GET", version="", base="/healthz"):
+                    break
+            except (kr8s.ServerError, kr8s.APITimeoutError, httpx.TransportError) as exc:
+                err = repr(exc)
             await anyio.sleep(attempt * 0.5)
         else:
             _log.error("kube-apiserver failed to start\n%s", err)
