@@ -459,3 +459,91 @@ class TestSecretValuesNeverPrinted:
         changed_lines = [line for line in result.splitlines() if line.startswith(("+", "-"))]
         assert any("token:" in line and "legacy" not in line for line in changed_lines)
         assert not any("legacy" in line for line in changed_lines), "an unset seeded sibling was flagged"
+
+
+class TestEncryptedNonSecret:
+    """A SOPS-decrypted object that is not a Secret must not print its values
+    either. `cluster_diff` cannot tell which field was encrypted, so it hides
+    every value of a flagged non-Secret and emits a one-line note instead.
+    nixidae/security#68.
+    """
+
+    @pytest.fixture(scope="class")
+    def anyio_backend(self) -> str:
+        return "asyncio"
+
+    async def test_changed_flagged_object_notes_without_values(self) -> None:
+        spec = _config_map("app", {"api-key": "zzz111"})
+        live = _config_map("app", {"api-key": "yyy000"})
+        api = FakeApi(
+            {
+                ("GET", "configmaps/app"): live,
+                ("PATCH", "configmaps/app"): spec,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"default/ConfigMap/app"}))
+
+        assert "default/ConfigMap/app" in result
+        assert "zzz111" not in result
+        assert "yyy000" not in result
+        assert "+" not in result, "a flagged object emitted a diff body"
+
+    async def test_unchanged_flagged_object_is_quiet(self) -> None:
+        spec = _config_map("app", {"api-key": "same"})
+        api = FakeApi(
+            {
+                ("GET", "configmaps/app"): spec,
+                ("PATCH", "configmaps/app"): spec,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"default/ConfigMap/app"}))
+
+        assert result == ""
+
+    async def test_new_flagged_object_hidden(self) -> None:
+        spec = _config_map("app", {"api-key": "zzz111"})
+        api = FakeApi(
+            {
+                ("GET", "configmaps/app"): _not_found(),
+                ("PATCH", "configmaps/app"): spec,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"default/ConfigMap/app"}))
+
+        assert "default/ConfigMap/app" in result
+        assert "zzz111" not in result
+
+    async def test_missing_namespace_flagged_object_hidden(self) -> None:
+        spec = _config_map("app", {"api-key": "zzz111"})
+        spec["metadata"]["namespace"] = "fresh"
+        api = FakeApi(
+            {
+                ("GET", "configmaps/app"): _not_found(),
+                ("PATCH", "configmaps/app"): _missing_namespace("fresh"),
+                ("POST", "configmaps"): _missing_namespace("fresh"),
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"fresh/ConfigMap/app"}))
+
+        assert "fresh/ConfigMap/app" in result
+        assert "zzz111" not in result
+
+    async def test_unflagged_object_still_shows_values(self) -> None:
+        # The guard against over-hiding: a plain ConfigMap not in the set
+        # diffs normally.
+        spec = _config_map("plain", {"key": "updated"})
+        live = _config_map("plain", {"key": "old"})
+        api = FakeApi(
+            {
+                ("GET", "configmaps/plain"): live,
+                ("PATCH", "configmaps/plain"): spec,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset())
+
+        assert "+  key: updated" in result

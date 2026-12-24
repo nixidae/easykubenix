@@ -182,12 +182,30 @@ def _resolve_seeds(spec: Manifest, label: str) -> tuple[Manifest, frozenset[str]
     return spec, unchanged, None
 
 
+def _encrypted_note(label: str, kind: Any, live: Manifest | None, predicted: Manifest) -> str:
+    """A one-line note for a flagged non-Secret, or "" when an apply would not
+    change it.
+
+    A SOPS-decrypted object holds a credential in some field, and which field
+    is not knowable here -- the `sops:` marker is gone and list indices move
+    under server-side merge. So fail closed: hide every value and say only
+    whether an apply would change the object. nixidae/security#68.
+    """
+    kind_text = kind if isinstance(kind, str) else "object"
+    if live is None:
+        return f"# {label}: SOPS-encrypted {kind_text}, would be created (values hidden)\n"
+    if live != predicted:
+        return f"# {label}: SOPS-encrypted {kind_text}, would change (values hidden)\n"
+    return ""
+
+
 async def cluster_diff(
     objects: list[Manifest],
     *,
     api: Api,
     field_manager: str = "ekn",
     skip_crds: bool = False,
+    encrypted: frozenset[str] = frozenset(),
 ) -> str:
     """Diff `objects` against the live cluster: for each, compute what a
     real `ssa_apply` would produce (via a server-side-apply dry run) and
@@ -195,6 +213,11 @@ async def cluster_diff(
     doesn't exist yet). Doesn't apply, prune, or wait on anything -- purely
     a preview of what `ekn kubeapply`/`ekn validate` would actually change.
     With `skip_crds`, CRDs are excluded before discovery, live reads, and dry runs.
+
+    `encrypted` holds the labels of objects that were SOPS-decrypted. A Secret
+    is blanked field by field; any other flagged kind has every value hidden
+    behind a one-line note, because which field held the credential is not
+    knowable once the `sops:` marker is gone.
     """
     chunks: list[str] = []
     for spec in sorted(objects, key=_object_label):
@@ -207,62 +230,80 @@ async def cluster_diff(
             chunks.append(skip_note)
             continue
 
-        is_secret = spec.get("kind") == "Secret"
-
-        # A kind whose CRD hasn't landed on this cluster yet (e.g. a fresh
-        # bootstrap target that hasn't been applied yet) can't be resolved
-        # to a plural/namespaced REST endpoint at all -- kr8s's own
-        # discovery raises ValueError for it, distinct from the object
-        # itself just not existing (kr8s.NotFoundError, handled below).
-        # Surface this per-object instead of aborting the whole diff.
-        try:
-            live_obj = await build_object(spec, api)
-        except ValueError as exc:
-            chunks.append(
-                f"# {label}: cannot diff -- {exc} (kind not yet registered on "
-                "this cluster; its CRD would need to apply first)\n",
+        chunks.append(
+            await _diff_one(
+                spec,
+                api=api,
+                field_manager=field_manager,
+                unchanged_fields=unchanged_fields,
+                encrypted=encrypted,
             )
-            continue
-
-        try:
-            await live_obj.async_refresh()
-            live_norm: Manifest | None = _normalize(live_obj.raw)
-        except kr8s.NotFoundError:
-            live_norm = None
-
-        desired_obj = await build_object(spec, api)
-        try:
-            predicted = await ssa_apply(desired_obj, field_manager=field_manager, dry_run=True)
-        except kr8s.ServerError as exc:
-            if not _is_missing_namespace_error(exc):
-                raise
-            # The server can't compute a merged/defaulted result against a
-            # namespace that doesn't exist yet -- fall back to the desired
-            # spec itself so this still reads as "would be newly created"
-            # (matching the plain new-object case) instead of aborting.
-            predicted = spec
-        predicted_norm = _normalize(predicted)
-
-        # A Secret must never print its credentials, seeded or not: in CI
-        # stdout is the job log. nixidae/security#61.
-        if is_secret:
-            live_norm, predicted_norm = _redact_secret(live_norm, predicted_norm, unchanged=unchanged_fields)
-
-        live_yaml = "" if live_norm is None else _emit(live_norm)
-        predicted_yaml = _emit(predicted_norm)
-
-        if live_yaml == predicted_yaml:
-            continue
-
-        diff = difflib.unified_diff(
-            live_yaml.splitlines(keepends=True),
-            predicted_yaml.splitlines(keepends=True),
-            fromfile=f"live/{label}",
-            tofile=f"predicted/{label}",
         )
-        chunks.append("".join(diff))
 
     return "".join(chunks)
+
+
+async def _diff_one(
+    spec: Manifest,
+    *,
+    api: Api,
+    field_manager: str,
+    unchanged_fields: frozenset[str],
+    encrypted: frozenset[str],
+) -> str:
+    """The diff chunk for one object: a unified diff, a one-line note, or ""."""
+    label = _object_label(spec)
+    # A kind whose CRD hasn't landed on this cluster yet (e.g. a fresh
+    # bootstrap target that hasn't been applied yet) can't be resolved to a
+    # plural/namespaced REST endpoint at all -- kr8s's own discovery raises
+    # ValueError for it, distinct from the object itself just not existing
+    # (kr8s.NotFoundError, handled below). Surface this per-object instead of
+    # aborting the whole diff.
+    try:
+        live_obj = await build_object(spec, api)
+    except ValueError as exc:
+        return f"# {label}: cannot diff -- {exc} (kind not yet registered on this cluster; its CRD would need to apply first)\n"
+
+    try:
+        await live_obj.async_refresh()
+        live_norm: Manifest | None = _normalize(live_obj.raw)
+    except kr8s.NotFoundError:
+        live_norm = None
+
+    desired_obj = await build_object(spec, api)
+    try:
+        predicted = await ssa_apply(desired_obj, field_manager=field_manager, dry_run=True)
+    except kr8s.ServerError as exc:
+        if not _is_missing_namespace_error(exc):
+            raise
+        # The server can't compute a merged/defaulted result against a
+        # namespace that doesn't exist yet -- fall back to the desired spec
+        # itself so this still reads as "would be newly created" (matching the
+        # plain new-object case) instead of aborting.
+        predicted = spec
+    predicted_norm = _normalize(predicted)
+
+    # A Secret must never print its credentials, seeded or not: in CI stdout is
+    # the job log. nixidae/security#61.
+    if spec.get("kind") == "Secret":
+        live_norm, predicted_norm = _redact_secret(live_norm, predicted_norm, unchanged=unchanged_fields)
+    elif label in encrypted:
+        # A decrypted non-Secret: hide every value, note only whether an apply
+        # would change it. nixidae/security#68.
+        return _encrypted_note(label, spec.get("kind"), live_norm, predicted_norm)
+
+    live_yaml = "" if live_norm is None else _emit(live_norm)
+    predicted_yaml = _emit(predicted_norm)
+    if live_yaml == predicted_yaml:
+        return ""
+
+    diff = difflib.unified_diff(
+        live_yaml.splitlines(keepends=True),
+        predicted_yaml.splitlines(keepends=True),
+        fromfile=f"live/{label}",
+        tofile=f"predicted/{label}",
+    )
+    return "".join(diff)
 
 
 __all__ = ["cluster_diff"]

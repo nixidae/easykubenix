@@ -135,7 +135,7 @@ async def test_clusterdiff_filters_before_decryption_and_keeps_cluster_fence(
 
     async def diff(manifests: object, **kwargs: object) -> str:
         assert manifests == selected
-        assert kwargs == {"api": api, "skip_crds": skip_crds}
+        assert kwargs == {"api": api, "skip_crds": skip_crds, "encrypted": frozenset()}
         calls.append("diff")
         return "visible custom resource diff\n"
 
@@ -148,3 +148,49 @@ async def test_clusterdiff_filters_before_decryption_and_keeps_cluster_fence(
     assert decrypted == selected
     assert calls == ["fence", "diff"]
     assert capsys.readouterr().out == "visible custom resource diff\n"
+
+
+async def test_diff_flags_sops_objects_for_value_hiding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`cluster.diff` reads the `sops:` marker before decryption and passes the
+    decrypted object's label to `cluster_diff`, so its values are hidden.
+    nixidae/security#68.
+    """
+    objects = [
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "app", "namespace": "ns"}, "sops": {"mac": "x"}},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "plain", "namespace": "ns"}},
+    ]
+    cfg = KubeApplyConfigResult.model_validate(
+        {
+            "groups": [{"unit": None, "field_manager": "ekn", "objects": objects}],
+            "environment": "test",
+            "resource_priority": {},
+            "sops_age_identities": [],
+        }
+    )
+    api = object()
+    seen: dict[str, object] = {}
+
+    async def evaluate(*_args: object) -> KubeApplyConfigResult:
+        return cfg
+
+    async def decrypt(manifest: dict[str, object]) -> dict[str, object]:
+        # SOPS strips its own marker; the decrypted object has no `sops:` key.
+        return {key: value for key, value in manifest.items() if key != "sops"}
+
+    async def connect() -> object:
+        return api
+
+    async def fence(*_args: object, **_kwargs: object) -> None:
+        pass
+
+    async def diff(_manifests: object, **kwargs: object) -> str:
+        seen["encrypted"] = kwargs["encrypted"]
+        return ""
+
+    monkeypatch.setattr(cluster, "evaluate_kubeapply_config", evaluate)
+    monkeypatch.setattr(cluster, "maybe_decrypt", decrypt)
+    monkeypatch.setattr("ekn.kubeclient.api", connect)
+    monkeypatch.setattr("ekn.clusterfence.require", fence)
+    monkeypatch.setattr(cluster, "cluster_diff", diff)
+    await cli.ClusterDiff(file=".", skip_crds=False).run()
+    assert seen["encrypted"] == frozenset({"ns/ConfigMap/app"})

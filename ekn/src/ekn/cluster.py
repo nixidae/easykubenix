@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from ekn import clusterfence, kubeclient, seeds
-from ekn.clusterdiff import cluster_diff
+from ekn.clusterdiff import _object_label, cluster_diff
 from ekn.engine import FIELD_MANAGER
 from ekn.errors import EknError
 from ekn.eval import evaluate_kubeapply_config
@@ -49,13 +49,19 @@ async def diff(
 ) -> str:
     """A unified diff of what a server-side apply of *instance* would change on the cluster. Empty: nothing."""
     cfg = await evaluate_kubeapply_config(instance, targets)
-    objects = [
-        await maybe_decrypt(obj)
-        for obj in cfg.objects
-        if not (skip_crds and obj.get("kind") == "CustomResourceDefinition")
-    ]
+    selected = [obj for obj in cfg.objects if not (skip_crds and obj.get("kind") == "CustomResourceDefinition")]
+    objects = [await maybe_decrypt(obj) for obj in selected]
+    # An object that carried a `sops:` block holds a decrypted credential in
+    # some field. `cluster_diff` hides every value of such an object once it is
+    # not a Secret, keyed on the label computed from the decrypted object.
+    # nixidae/security#68.
+    encrypted = frozenset(
+        _object_label(decrypted)
+        for source, decrypted in zip(selected, objects, strict=True)
+        if isinstance(source.get("sops"), dict)
+    )
     api = await connect(cfg, unidentified_cluster=unidentified_cluster)
-    return await cluster_diff(objects, api=api, skip_crds=skip_crds)
+    return await cluster_diff(objects, api=api, skip_crds=skip_crds, encrypted=encrypted)
 
 
 async def expected_seeds(
