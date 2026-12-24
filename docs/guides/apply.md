@@ -14,7 +14,9 @@ $ ekn --file deployment.nix kubeapply
 
 `ekn clusterdiff` shows what the apply would change, and changes nothing. For an
 object of the kind `Secret` it hides the values of `data` and `stringData`:
-`<redacted: changed>` marks a key whose value would change.
+`<redacted: changed>` marks a key whose value would change. For another kind from a
+[SOPS file](secrets.md#commit-an-encrypted-file) it shows one line, which says whether
+the object would be created or change.
 
 ## Name the cluster
 
