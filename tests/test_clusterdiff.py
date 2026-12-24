@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -107,6 +108,29 @@ def _config_map(name: str, data: dict[str, str]) -> dict[str, Any]:
         "metadata": {"name": name, "namespace": "default"},
         "data": data,
     }
+
+
+def _b64(text: str) -> str:
+    """A live Secret `data` value: base64 of the credential, as the API server returns it."""
+    return base64.b64encode(text.encode()).decode()
+
+
+def _secret(
+    name: str,
+    *,
+    data: dict[str, str] | None = None,
+    string_data: dict[str, str] | None = None,
+    annotations: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    metadata: dict[str, Any] = {"name": name, "namespace": "default"}
+    if annotations is not None:
+        metadata["annotations"] = annotations
+    obj: dict[str, Any] = {"apiVersion": "v1", "kind": "Secret", "metadata": metadata}
+    if data is not None:
+        obj["data"] = data
+    if string_data is not None:
+        obj["stringData"] = string_data
+    return obj
 
 
 class _CrdApi(FakeApi):
@@ -281,22 +305,157 @@ class TestSeededObjects:
     variable: a seed whose variable is unset is not compared, because an
     apply would neither update nor remove it."""
 
-    def test_a_seeded_field_is_redacted(self) -> None:
-        # It is the predicted side that leaks: a live Secret comes back
-        # base64 in `data`, but the predicted object holds the substituted
-        # plaintext and would be rendered straight into the diff.
-        redacted = clusterdiff._redact(
-            {
-                "kind": "Secret",
-                "stringData": {"password": "s3cret", "username": "ci"},
-                "data": {"password": "czNjcmV0"},
-            },
-            {"password"},
-        )
-        assert at(redacted, "stringData", "password") == clusterdiff._REDACTED
-        assert at(redacted, "stringData", "username") == "ci"
-        assert at(redacted, "data", "password") == clusterdiff._REDACTED
+    def test_every_value_is_blanked_on_both_sides(self) -> None:
+        # No seeded fields, yet both sides are blanked: the fix is that a
+        # Secret's values never print, seeded or not. nixidae/security#61.
+        live: Manifest = {"kind": "Secret", "data": {"password": "b2xk", "username": "Y2k="}}
+        predicted: Manifest = {"kind": "Secret", "data": {"password": "bmV3", "username": "Y2k="}}
 
-    def test_nothing_is_redacted_without_seeded_fields(self) -> None:
-        obj: Manifest = {"kind": "Secret", "stringData": {"password": "s3cret"}}
-        assert clusterdiff._redact(obj, set()) == obj
+        redacted_live, redacted_predicted = clusterdiff._redact_secret(live, predicted, unchanged=frozenset())
+
+        assert redacted_live is not None
+        assert at(redacted_live, "data", "password") == clusterdiff._REDACTED
+        assert at(redacted_live, "data", "username") == clusterdiff._REDACTED
+        # Changed on the predicted side, so the diff flags the key; unchanged
+        # reads the same constant on both sides, so the diff stays quiet.
+        assert at(redacted_predicted, "data", "password") == clusterdiff._REDACTED_CHANGED
+        assert at(redacted_predicted, "data", "username") == clusterdiff._REDACTED
+
+    def test_an_unchanged_field_is_never_marked_changed(self) -> None:
+        # An unset seeded sibling (nixidae/security#42): its literal differs
+        # from the live value, but an apply leaves it alone, so it must read
+        # unchanged.
+        live: Manifest = {"kind": "Secret", "data": {"legacy": "a2VwdA=="}}
+        predicted: Manifest = {"kind": "Secret", "data": {"legacy": "$ekn:env:VAR"}}
+
+        _, redacted_predicted = clusterdiff._redact_secret(live, predicted, unchanged=frozenset({"legacy"}))
+
+        assert at(redacted_predicted, "data", "legacy") == clusterdiff._REDACTED
+
+    def test_a_new_secret_has_no_live_side(self) -> None:
+        predicted: Manifest = {"kind": "Secret", "stringData": {"password": "s3cret"}}
+
+        redacted_live, redacted_predicted = clusterdiff._redact_secret(None, predicted, unchanged=frozenset())
+
+        assert redacted_live is None
+        assert at(redacted_predicted, "stringData", "password") == clusterdiff._REDACTED
+
+
+class TestSecretValuesNeverPrinted:
+    """Every `data`/`stringData` value of a Secret is blanked in the diff,
+    seeded or not. A plain or SOPS-decrypted Secret must not print its live or
+    new credential to stdout -- in CI that is the job log. nixidae/security#61.
+    """
+
+    @pytest.fixture(scope="class")
+    def anyio_backend(self) -> str:
+        return "asyncio"
+
+    async def test_changed_value_is_marked_but_never_shown(self) -> None:
+        spec = _secret("creds", data={"password": _b64("new-pw"), "username": _b64("ci")})
+        live = _secret("creds", data={"password": _b64("old-pw"), "username": _b64("ci")})
+        api = FakeApi(
+            {
+                ("GET", "secrets/creds"): live,
+                ("PATCH", "secrets/creds"): spec,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api())
+
+        for leak in ("new-pw", "old-pw", "ci", _b64("new-pw"), _b64("old-pw"), _b64("ci")):
+            assert leak not in result, f"{leak!r} leaked into the diff"
+        assert clusterdiff._REDACTED_CHANGED in result
+        changed_lines = [line for line in result.splitlines() if line.startswith(("+", "-"))]
+        assert any("password" in line for line in changed_lines)
+        assert not any("username" in line for line in changed_lines), "an unchanged key was flagged"
+
+    async def test_unchanged_secret_has_no_diff(self) -> None:
+        spec = _secret("creds", data={"password": _b64("pw")})
+        api = FakeApi(
+            {
+                ("GET", "secrets/creds"): spec,
+                ("PATCH", "secrets/creds"): spec,
+            }
+        )
+
+        assert await cluster_diff([spec], api=api.as_api()) == ""
+
+    async def test_new_secret_shows_keys_not_values(self) -> None:
+        # Values chosen not to be substrings of their own key names.
+        spec = _secret("creds", data={"password": _b64("zzz111"), "token": _b64("qqq222")})
+        api = FakeApi(
+            {
+                ("GET", "secrets/creds"): _not_found(),
+                ("PATCH", "secrets/creds"): spec,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api())
+
+        assert "+  password:" in result
+        assert "+  token:" in result
+        for leak in ("zzz111", "qqq222", _b64("zzz111"), _b64("qqq222")):
+            assert leak not in result, f"{leak!r} leaked into the diff"
+
+    async def test_string_data_is_blanked(self) -> None:
+        spec = _secret("creds", string_data={"password": "new-pw"})
+        live = _secret("creds", data={"password": _b64("old-pw")})
+        api = FakeApi(
+            {
+                ("GET", "secrets/creds"): live,
+                ("PATCH", "secrets/creds"): spec,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api())
+
+        for leak in ("new-pw", "old-pw", _b64("old-pw")):
+            assert leak not in result, f"{leak!r} leaked into the diff"
+
+    async def test_missing_namespace_fallback_does_not_leak(self) -> None:
+        # The one path where the predicted side is the raw spec itself, holding
+        # `stringData` plaintext, and live is absent.
+        spec = _secret("creds", string_data={"password": "plain-pw"})
+        spec["metadata"]["namespace"] = "fresh"
+        api = FakeApi(
+            {
+                ("GET", "secrets/creds"): _not_found(),
+                ("PATCH", "secrets/creds"): _missing_namespace("fresh"),
+                ("POST", "secrets"): _missing_namespace("fresh"),
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api())
+
+        assert "fresh/Secret/creds" in result
+        assert "plain-pw" not in result, "plaintext leaked on the missing-namespace path"
+
+    async def test_seeded_sibling_unset_is_not_flagged(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # One variable set and changed, one unset. Only the set key shows a
+        # change; the unset sibling an apply would leave alone (nixidae/security#42,
+        # the display-side counterpart) must not read as changed, nor leak its
+        # literal reference.
+        monkeypatch.setenv("EKN_DIFF_TOKEN_SET", "new-token")
+        monkeypatch.delenv("EKN_DIFF_TOKEN_UNSET", raising=False)
+        spec = _secret(
+            "creds",
+            string_data={"token": "$ekn:env:EKN_DIFF_TOKEN_SET", "legacy": "$ekn:env:EKN_DIFF_TOKEN_UNSET"},
+            annotations={"ekn.dev/env-0": "EKN_DIFF_TOKEN_SET", "ekn.dev/env-1": "EKN_DIFF_TOKEN_UNSET"},
+        )
+        live = _secret("creds", data={"token": _b64("old-token"), "legacy": _b64("kept")})
+        predicted = _secret("creds", data={"token": _b64("new-token"), "legacy": _b64("$ekn:env:EKN_DIFF_TOKEN_UNSET")})
+        api = FakeApi(
+            {
+                ("GET", "secrets/creds"): live,
+                ("PATCH", "secrets/creds"): predicted,
+            }
+        )
+
+        result = await cluster_diff([spec], api=api.as_api())
+
+        for leak in ("new-token", "old-token", "kept", "$ekn:env:", _b64("new-token"), _b64("kept")):
+            assert leak not in result, f"{leak!r} leaked into the diff"
+        changed_lines = [line for line in result.splitlines() if line.startswith(("+", "-"))]
+        assert any("token:" in line and "legacy" not in line for line in changed_lines)
+        assert not any("legacy" in line for line in changed_lines), "an unset seeded sibling was flagged"

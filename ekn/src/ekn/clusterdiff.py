@@ -13,6 +13,8 @@ from kappy.apply import build_object, ssa_apply
 from ekn import seeds
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from huggorm.jsonprimop import JsonValue
     from kappy.apply import Manifest
     from kr8s.asyncio import Api  # kr8s.asyncio.api() returns this, not kr8s.Api
@@ -31,27 +33,76 @@ _NOISY_METADATA_KEYS = (
 )
 
 
-#: What a seeded field's value is replaced by in diff output.
-_REDACTED = "<redacted: seeded credential>"
+#: What a Secret value is replaced by in diff output.
+_REDACTED = "<redacted>"
+
+#: The predicted side of a Secret value an apply would change. Distinct from
+#: `_REDACTED` so the diff flags the key, never the value.
+_REDACTED_CHANGED = "<redacted: changed>"
+
+#: A Secret's credential-bearing sections. Everything else of a Secret (its
+#: `type`, labels, annotations) is not a credential and diffs normally.
+_SECRET_SECTIONS = ("data", "stringData")
+
+_MISSING = object()
 
 
-def _redact(obj: Manifest, fields: set[str]) -> Manifest:
-    """Blank every seeded field, in both `stringData` and `data`.
+def _secret_values(obj: Manifest | None) -> dict[tuple[str, str], Any]:
+    """Every `data`/`stringData` value of a Secret, keyed by (section, key)."""
+    values: dict[tuple[str, str], Any] = {}
+    if obj is None:
+        return values
+    for section in _SECRET_SECTIONS:
+        block = obj.get(section)
+        if isinstance(block, dict):
+            for key, value in block.items():
+                values[(section, key)] = value
+    return values
 
-    It is the *predicted* side that leaks: a live Secret comes back
-    base64-encoded in `data`, but the predicted object holds the substituted
-    plaintext, and it would be rendered straight into the diff. Both sides
-    are redacted anyway -- base64 is not concealment, and a diff that shows
-    one side is still a diff that shows the secret changed to something
-    printable.
+
+def _redact_secret(
+    live: Manifest | None,
+    predicted: Manifest,
+    *,
+    unchanged: frozenset[str],
+) -> tuple[Manifest | None, Manifest]:
+    """Blank every `data`/`stringData` value of a Secret, on both sides.
+
+    No credential -- base64 or plaintext -- reaches the diff: each value
+    becomes a constant. A key present on both sides whose stored value differs
+    reads `_REDACTED_CHANGED` on the predicted side, so the diff still names
+    the key an apply would change, never its value. A key an apply only adds or
+    removes is already a `+`/`-` line, so it stays `_REDACTED`.
+
+    A field in `unchanged` is an unset seeded sibling: an apply reconciles it
+    from the live value rather than changing it (nixidae/security#42), and the
+    predicted spec still holds its literal reference, so it always reads
+    unchanged.
+
+    The live `data` comes back base64-encoded and the predicted side, from a
+    server-side-apply dry run, the same way; the equality test is of those
+    stored values.
     """
-    if not fields:
-        return obj
+    live_values = _secret_values(live)
+
+    def mark(section: str, key: str, value: Any) -> str:
+        if key in unchanged:
+            return _REDACTED
+        prior = live_values.get((section, key), _MISSING)
+        if prior is not _MISSING and prior != value:
+            return _REDACTED_CHANGED
+        return _REDACTED
+
+    redacted_live = None if live is None else _blank(live, lambda _section, _key, _value: _REDACTED)
+    return redacted_live, _blank(predicted, mark)
+
+
+def _blank(obj: Manifest, mark: Callable[[str, str, Any], str]) -> Manifest:
     result = dict(obj)
-    for section in ("stringData", "data"):
-        values = result.get(section)
-        if isinstance(values, dict):
-            result[section] = {key: (_REDACTED if key in fields else value) for key, value in values.items()}
+    for section in _SECRET_SECTIONS:
+        block = result.get(section)
+        if isinstance(block, dict):
+            result[section] = {key: mark(section, key, value) for key, value in block.items()}
     return result
 
 
@@ -74,8 +125,8 @@ def _normalize(raw: Any) -> Manifest:
     return obj
 
 
-def _dump(raw: Any) -> str:
-    return yaml.dump(_normalize(raw), default_flow_style=False, sort_keys=True)
+def _emit(obj: Manifest) -> str:
+    return yaml.dump(obj, default_flow_style=False, sort_keys=True)
 
 
 def _object_label(spec: Manifest) -> str:
@@ -108,6 +159,29 @@ def _is_missing_namespace_error(exc: kr8s.ServerError) -> bool:
     return isinstance(details, dict) and details.get("kind") == "namespaces"
 
 
+def _resolve_seeds(spec: Manifest, label: str) -> tuple[Manifest, frozenset[str], str | None]:
+    """Resolve a seeded object for diffing, keyed on the variable like the apply.
+
+    Returns the object to compare, the fields that must read unchanged, and a
+    note that replaces the whole diff (every variable unset, so an apply would
+    neither update nor remove the seed and there is nothing to report).
+
+    A mix of set and unset leaves the unset references literal after
+    substitution; an apply reconciles those fields from the live value
+    (nixidae/security#42), so they must not read as changed.
+    """
+    variables = seeds.annotated_variables(spec)
+    if not variables:
+        return spec, frozenset(), None
+    if not any(seeds.is_supplied(variable) for variable in variables):
+        return spec, frozenset(), f"# {label}: seeded, not compared ({', '.join(variables)} not set)\n"
+    # The substituted object is exactly what an apply would send.
+    spec = seeds.substitute(spec, {v: os.environ[v] for v in variables if seeds.is_supplied(v)})
+    # After substitution only the unset references remain literal.
+    unchanged = frozenset(reference.path[-1] for reference in seeds.references(spec) if reference.path)
+    return spec, unchanged, None
+
+
 async def cluster_diff(
     objects: list[Manifest],
     *,
@@ -128,26 +202,12 @@ async def cluster_diff(
             continue
         label = _object_label(spec)
 
-        # A seeded credential follows the same rule the apply does, keyed on
-        # the variable rather than on the object.
-        #
-        # Unset is the steady state, and an apply would neither update nor
-        # remove it, so there is nothing to report. Without this the rendered
-        # side holds `$ekn:env:VARNAME` while the live side holds the real
-        # credential, and the two can never converge: a permanent false
-        # positive, on exactly the objects where that is worst.
-        #
-        # Set means an apply *would* act, so the diff should say so.
-        variables = seeds.annotated_variables(spec)
-        seeded_fields: set[str] = set()
-        if variables:
-            if not any(seeds.is_supplied(variable) for variable in variables):
-                chunks.append(f"# {label}: seeded, not compared ({', '.join(variables)} not set)\n")
-                continue
-            seeded_fields = {reference.path[-1] for reference in seeds.references(spec) if reference.path}
-            # Rebinding `spec`: the substituted object is exactly what an
-            # apply would send, so that is what the diff must compare.
-            spec = seeds.substitute(spec, {v: os.environ[v] for v in variables if seeds.is_supplied(v)})
+        spec, unchanged_fields, skip_note = _resolve_seeds(spec, label)
+        if skip_note is not None:
+            chunks.append(skip_note)
+            continue
+
+        is_secret = spec.get("kind") == "Secret"
 
         # A kind whose CRD hasn't landed on this cluster yet (e.g. a fresh
         # bootstrap target that hasn't been applied yet) can't be resolved
@@ -166,9 +226,9 @@ async def cluster_diff(
 
         try:
             await live_obj.async_refresh()
-            live_yaml = _dump(_redact(_normalize(live_obj.raw), seeded_fields))
+            live_norm: Manifest | None = _normalize(live_obj.raw)
         except kr8s.NotFoundError:
-            live_yaml = ""
+            live_norm = None
 
         desired_obj = await build_object(spec, api)
         try:
@@ -181,7 +241,15 @@ async def cluster_diff(
             # spec itself so this still reads as "would be newly created"
             # (matching the plain new-object case) instead of aborting.
             predicted = spec
-        predicted_yaml = _dump(_redact(_normalize(predicted), seeded_fields))
+        predicted_norm = _normalize(predicted)
+
+        # A Secret must never print its credentials, seeded or not: in CI
+        # stdout is the job log. nixidae/security#61.
+        if is_secret:
+            live_norm, predicted_norm = _redact_secret(live_norm, predicted_norm, unchanged=unchanged_fields)
+
+        live_yaml = "" if live_norm is None else _emit(live_norm)
+        predicted_yaml = _emit(predicted_norm)
 
         if live_yaml == predicted_yaml:
             continue

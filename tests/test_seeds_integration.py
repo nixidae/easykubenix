@@ -34,7 +34,8 @@ from anyio import Path as AnyioPath
 from json_at import at, mapping_at, text_at
 from kappy.apply import build_object, raw_manifest
 
-from ekn import seeds
+from ekn import clusterdiff, seeds
+from ekn.clusterdiff import cluster_diff
 from ekn.engine import apply_and_prune
 from ekn.eval import evaluate_validation_file
 from ekn.validation import EphemeralControlPlane
@@ -378,3 +379,38 @@ async def test_prune_does_not_delete_a_seed_it_could_not_produce(
     survivor = await build_object(dict(SECRET), api)
     await survivor.async_refresh()
     assert survivor.name == "repo-creds"
+
+
+async def test_clusterdiff_never_prints_a_secret_value(
+    cluster: tuple[Any, list[dict[str, Any]], str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ekn clusterdiff` must not print a Secret's live or new value to stdout.
+
+    A real API server returns Secret `data` base64-encoded on both the live
+    read and the apply dry run -- the equality the redaction compares. A fake
+    cannot prove that. nixidae/security#61.
+    """
+    api, objects, environment = cluster
+
+    # A known live password; the token sibling exported here only, unset after.
+    monkeypatch.setenv(VARIABLE, "diff-secret")
+    monkeypatch.setenv(TOKEN_VARIABLE, "diff-token")
+    await apply(api, objects, environment)
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
+    assert await live_password(api) == "diff-secret"
+
+    # Steady state: the same value, the sibling unset. No value, no false change.
+    monkeypatch.setenv(VARIABLE, "diff-secret")
+    unchanged = await cluster_diff(objects, api=api)
+    assert "diff-secret" not in unchanged, "the live credential leaked into the diff"
+    assert "diff-token" not in unchanged, "the sibling credential leaked into the diff"
+    assert clusterdiff._REDACTED_CHANGED not in unchanged, "an unchanged seed read as changed"
+
+    # Rotated: the password changes. The key is flagged, the value is not.
+    monkeypatch.setenv(VARIABLE, "rotated-secret")
+    rotated = await cluster_diff(objects, api=api)
+    for leak in ("diff-secret", "rotated-secret", "diff-token"):
+        assert leak not in rotated, f"{leak!r} leaked into the diff"
+    assert clusterdiff._REDACTED_CHANGED in rotated, "a rotated credential did not show as changed"
+    monkeypatch.delenv(VARIABLE, raising=False)
