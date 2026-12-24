@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from huggorm.testing.environment import pytest_sessionfinish as pytest_sessionfinish
 
 from ekn.nix import evaluator
 
