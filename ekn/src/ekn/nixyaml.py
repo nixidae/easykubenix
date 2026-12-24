@@ -477,7 +477,7 @@ def _go_like_loader() -> type[Any]:
             # sequence and for a mapping.
             if kind is yaml.ScalarNode and implicit[0]:
                 return _go_resolve(value)[0]
-            return cast("str", super().resolve(kind, value, implicit))
+            return cast("str", super().resolve(kind, value, implicit))  # type: ignore[no-untyped-call]  # types-PyYAML leaves BaseResolver.resolve unannotated
 
     # `str` and `null` keep PyYAML's constructors: the first returns the text
     # and the second returns None, whatever the spelling. Every other tag
@@ -613,7 +613,7 @@ class KubernetesDumper(yaml.CSafeDumper):
     def resolve(self, kind: Any, value: Any, implicit: Any) -> str:
         if kind is yaml.ScalarNode and implicit[0]:
             return resolve_plain_scalar(value)
-        return cast("str", super().resolve(kind, value, implicit))
+        return cast("str", super().resolve(kind, value, implicit))  # type: ignore[no-untyped-call]  # types-PyYAML leaves BaseResolver.resolve unannotated
 
 
 class _BlockStyleDumper(KubernetesDumper):

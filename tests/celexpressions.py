@@ -172,7 +172,7 @@ def expressions(seeds: list[str]) -> st.SearchStrategy[str]:
                 case "insert":
                     parts.insert(at, new)
                 case _:
-                    parts[at : at + 2] = reversed(parts[at : at + 2])
+                    parts[at : at + 2] = reversed(parts[at : at + 2])  # type: ignore[arg-type]  # zuban-bug: reversed() assigned to a slice
         return "".join(parts)
 
     return st.recursive(leaf, join, max_leaves=4) | changed()

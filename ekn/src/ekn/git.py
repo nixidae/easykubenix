@@ -398,11 +398,7 @@ def rollback_branches(
         # `--to` pointed at a commit made entirely outside this tooling).
         target_source_oid = _read_source_trailer(target_commit)
         if target_source_oid is not None:
-            target_source_commit = repo[target_source_oid]
-            if not isinstance(target_source_commit, pygit2.Commit):
-                msg = f"expected Commit, got {type(target_source_commit).__name__}"
-                raise TypeError(msg)
-            source_tree_id = target_source_commit.tree_id
+            source_tree_id = repo[target_source_oid].peel(pygit2.Commit).tree_id
         elif target_commit.parents:
             source_tree_id = target_commit.parents[-1].tree_id
         else:
