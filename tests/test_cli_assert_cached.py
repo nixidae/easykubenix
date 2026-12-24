@@ -46,7 +46,7 @@ class TestAssertCachedCommand:
 
     async def test_it_reads_yaml_as_readily_as_json(self, tmp_path: Path) -> None:
         """The text is scanned for store paths, so the manifest's format does
-        not matter. `nix-csi-deployment.yaml` is the other CI call site."""
+        not matter. `nixkube-deployment.yaml` is the other CI call site."""
         written = tmp_path / "deployment.yaml"
         written.write_text(f"apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - image: {CACHED}\n")
 
