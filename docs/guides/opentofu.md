@@ -53,8 +53,8 @@ has every provider and version of the OpenTofu registry:
   providers arrive when you update easykubenix.
 
 easykubenix writes `required_providers` from this list. An entry that you write
-yourself in `tofu.terraform.required_providers` replaces all of them
-(nixidae/nixidae#2074), so write each provider there.
+yourself in `tofu.terraform.required_providers` replaces the entry of that
+provider only, its version included.
 
 `ekn commit` writes each unit's `config.tf.json` and `providers.json` to the
 branch. `providers.json` has the version that each provider resolved to. Read

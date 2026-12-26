@@ -1165,6 +1165,39 @@ in
         ];
       }
     ]).deployment.tofuUnits.day2.configFile;
+  # One provider declared by hand beside an automatic one, and one that the
+  # configuration takes out of `required_providers`.
+  tofuRequiredProviders =
+    pkgs.lib.mapAttrs
+      (
+        _: required_providers:
+        ((import ../. { }).lib.easykubenix {
+          inherit pkgs;
+          modules = [
+            {
+              ekn.environment = "easykubenix";
+              deployment.units.infra = {
+                class = "tf";
+                modules = [
+                  {
+                    tofu.providers = plugins: [
+                      plugins.hashicorp_random
+                      plugins.hashicorp_null
+                    ];
+                    tofu.terraform = { inherit required_providers; };
+                  }
+                ];
+              };
+            }
+          ];
+        }).config.deployment.units.infra.instance.config.tofu.generated.terraform.required_providers
+      )
+      {
+        automatic = { };
+        byHand.random.source = "hashicorp/random";
+        dropped.random = null;
+      };
+
   # `ekn tofu` reads a unit through `deployment.tofuUnits`; the declaring
   # instance's assertions have to fail there too.
   tofuUnitParentAssertionThrows =

@@ -183,9 +183,10 @@ in
 
         easykubenix also declares each selected provider to OpenTofu, in
         `tofu.terraform.required_providers`. An entry of your own there
-        replaces all of those (nixidae/nixidae#2074), so then declare every
-        provider. Name it without a registry host -- `hashicorp/random`, not
-        `registry.terraform.io/hashicorp/random`; an assertion explains why.
+        replaces the one for that provider, its version included, and the
+        other providers keep theirs. Name it without a registry host --
+        `hashicorp/random`, not `registry.terraform.io/hashicorp/random`; an
+        assertion explains why.
 
         Nothing is fetched at evaluation. `plugins` is nixpkgs'
         `terraform-providers`, built from a `providers.json` checked into
@@ -392,10 +393,12 @@ in
   # Declaring the binary and the requirement separately is how a configuration
   # ends up asking for a version it did not pin -- and the failure is the
   # quiet kind, because OpenTofu resolves the requirement it was given and
-  # fetches from the network whatever the store happens to hold. `mkDefault`,
-  # so a definition by hand wins; it wins over the whole set
-  # (nixidae/nixidae#2074).
-  config.tofu.terraform.required_providers = lib.mkDefault (
+  # fetches from the network whatever the store happens to hold.
+  #
+  # `mkDefault` on each entry, so a definition by hand wins for its own
+  # provider. Around the whole set, it drops every other provider. On each
+  # field, it puts this version beside a `source` that names another provider.
+  config.tofu.terraform.required_providers = lib.mapAttrs (_: lib.mkDefault) (
     lib.listToAttrs (lib.concatMap providerRequirement (cfg.providers cfg.package.plugins))
   );
 

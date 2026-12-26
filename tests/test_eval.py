@@ -389,6 +389,17 @@ class TestEknModule:
         with pytest.raises(NixError, match=rf"default/ConfigMap/runner -> {named}\n"):
             await evaluate_file(NIX_TEST_FILE, attr)
 
+    async def test_a_provider_declared_by_hand_leaves_the_others_alone(self) -> None:
+        result = await evaluate_file(NIX_TEST_FILE, "tofuRequiredProviders")
+        assert isinstance(result, dict)
+        automatic = result["automatic"]
+        assert sorted(automatic) == ["null", "random"]
+        assert all(sorted(entry) == ["source", "version"] for entry in automatic.values())
+        # The whole entry is the author's: an automatic version beside a
+        # `source` of another provider asks for a version it may not have.
+        assert result["byHand"] == {"null": automatic["null"], "random": {"source": "hashicorp/random"}}
+        assert result["dropped"] == {"null": automatic["null"]}
+
     async def test_a_tf_unit_runs_its_parents_assertions(self) -> None:
         # `ekn tofu` evaluates `deployment.tofuUnits.<name>`, not
         # `kubernetes.generated`, so nothing else on its path would run them.
