@@ -310,6 +310,16 @@ class TestCommandLine:
         assert type(parse(["tofu", "apply", "--target", "infra", "-f", "."])).__name__ == "TofuApply"
         assert type(parse(["tofu", "destroy", "--target", "infra", "-f", "."])).__name__ == "TofuDestroy"
 
+    @pytest.mark.parametrize("command", [["plan"], ["apply"], ["output", "kubeconfig"]])
+    def test_a_checked_subcommand_takes_skip_schema_check(self, command: list[str]) -> None:
+        argv = ["tofu", *command, "--target", "infra", "-f", "."]
+        assert vars(parse(argv))["skip_schema_check"] is False
+        assert vars(parse([*argv, "--skip-schema-check"]))["skip_schema_check"] is True
+
+    def test_destroy_has_no_check_to_skip(self) -> None:
+        with pytest.raises(SystemExit):
+            parse(["tofu", "destroy", "--target", "infra", "--skip-schema-check", "-f", "."])
+
     def test_plan_never_takes_auto_approve(self) -> None:
         """`plan` changes nothing, so a confirmation flag on it would be a lie
         -- and a caller who typed it would believe an apply had been approved."""

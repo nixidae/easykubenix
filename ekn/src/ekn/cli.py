@@ -695,12 +695,6 @@ class _TofuCommand(AttrCommand):
         help='The `class = "tf"` deployment unit to act on. `plan` and `apply` run its dependencies first, deepest first.',
     )
 
-    skip_schema_check: bool = opt(
-        False,
-        help="Do not check each unit's config.tf.json against its tofu.jsonSchema before running tofu. "
-        "`destroy` never runs the check.",
-    )
-
     @contextlib.asynccontextmanager
     async def _reporting(self) -> AsyncIterator[None]:
         """Turn an evaluation failure into the exit every `ekn tofu` subcommand gives."""
@@ -712,7 +706,17 @@ class _TofuCommand(AttrCommand):
             _report_validation_error("tofu units", exc)
 
 
-class TofuPlan(_TofuCommand):
+class _CheckedTofuCommand(_TofuCommand):
+    """A subcommand that checks each unit of the chain first. `destroy` is not
+    one: it must also work on a configuration that breaks the schema."""
+
+    skip_schema_check: bool = opt(
+        False,
+        help="Do not check each unit's config.tf.json against its tofu.jsonSchema before running tofu.",
+    )
+
+
+class TofuPlan(_CheckedTofuCommand):
     """Show what `ekn tofu apply` would change, and change nothing."""
 
     cli_name = "plan"
@@ -722,7 +726,7 @@ class TofuPlan(_TofuCommand):
             await tofu.plan(self.instance, self.target, skip_schema_check=self.skip_schema_check)
 
 
-class TofuApply(_TofuCommand):
+class TofuApply(_CheckedTofuCommand):
     """Apply a unit's OpenTofu configuration, and the units it depends on first.
 
     Each unit has its own state, `tofu init` and `tofu apply`. A failure stops
@@ -762,7 +766,7 @@ class TofuDestroy(_TofuCommand):
             await tofu.destroy(self.instance, self.target, auto_approve=self.auto_approve)
 
 
-class TofuOutput(_TofuCommand):
+class TofuOutput(_CheckedTofuCommand):
     """Print one OpenTofu output of a unit.
 
     The value goes to stdout as it is, with no line end added. A sensitive

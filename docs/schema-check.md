@@ -171,7 +171,7 @@ It runs in four places:
 
 - `ekn tofu plan|apply|output`: before the first `tofu init`, for every
   unit in the chain. `--skip-schema-check` turns it off. `ekn tofu destroy`
-  does not run it.
+  does not run it, and does not have the flag.
 - `ekn kubeapply`: before the cache push and the first write, for every unit
   that an applied object names in its `ekn.dev/tofu-units` annotation.
   `--skip-schema-check` turns it off.
