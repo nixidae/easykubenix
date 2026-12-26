@@ -400,6 +400,12 @@ class TestEknModule:
         assert result["byHand"] == {"null": automatic["null"], "random": {"source": "hashicorp/random"}}
         assert result["dropped"] == {"null": automatic["null"]}
 
+    @pytest.mark.parametrize("prefix", ["deployment", "gitOps"])
+    async def test_enable_is_refused_by_name(self, prefix: str) -> None:
+        # `ekn commit` evaluates `kubernetes.deploymentUnits`.
+        with pytest.raises(NixError, match=rf"`{prefix}\.enable'[^\n]*no longer has any effect"):
+            await evaluate_file(NIX_TEST_FILE, f"removedEnableThrows.{prefix}")
+
     async def test_a_tf_unit_runs_its_parents_assertions(self) -> None:
         # `ekn tofu` evaluates `deployment.tofuUnits.<name>`, not
         # `kubernetes.generated`, so nothing else on its path would run them.

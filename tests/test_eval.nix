@@ -1198,6 +1198,25 @@ in
         dropped.random = null;
       };
 
+  removedEnableThrows =
+    pkgs.lib.genAttrs
+      [
+        "deployment"
+        "gitOps"
+      ]
+      (
+        prefix:
+        ((import ../. { }).lib.easykubenix {
+          inherit pkgs;
+          modules = [
+            {
+              ekn.environment = "easykubenix";
+              ${prefix}.enable = false;
+            }
+          ];
+        }).config.kubernetes.deploymentUnits
+      );
+
   # `ekn tofu` reads a unit through `deployment.tofuUnits`; the declaring
   # instance's assertions have to fail there too.
   tofuUnitParentAssertionThrows =

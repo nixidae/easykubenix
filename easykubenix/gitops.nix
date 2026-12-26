@@ -23,12 +23,14 @@ let
   # it used to: `deployment.tofuUnits` needs the same closure over the same
   # option, and a `tf` unit never reaches that let-block.
   dependencyClosure = import ./lib/dependencyClosure.nix { inherit lib; } "deployment.units";
+
+  unitsNeedNoSwitch = "Each unit in `deployment.units` renders without a switch. Delete the definition.";
 in
 {
   _class = "kubernetes";
 
-  # `gitOps.*` was the old name for all of this, and every definition of it
-  # keeps working and warns with the new path.
+  # `gitOps.*` is the old name for all of this. Every definition of it except
+  # `gitOps.enable` keeps working and warns with the new path.
   #
   # The rename is not cosmetic. "GitOps" names one delivery mechanism, and
   # this option is not about that mechanism. `ekn kubeapply --target
@@ -43,7 +45,8 @@ in
   # branch and applied by ArgoCD", and the first consumer to hit it was
   # inside a nested bootstrap instance where nobody commits anything.
   imports = [
-    (lib.mkRenamedOptionModule [ "gitOps" "enable" ] [ "deployment" "enable" ])
+    (lib.mkRemovedOptionModule [ "gitOps" "enable" ] unitsNeedNoSwitch)
+    (lib.mkRemovedOptionModule [ "deployment" "enable" ] unitsNeedNoSwitch)
     (lib.mkRenamedOptionModule [ "gitOps" "deployBranch" ] [ "deployment" "deployBranch" ])
     (lib.mkRenamedOptionModule [ "gitOps" "sourceBranch" ] [ "deployment" "sourceBranch" ])
     (lib.mkRenamedOptionModule [ "gitOps" "path" ] [ "deployment" "path" ])
@@ -51,15 +54,6 @@ in
   ];
 
   options.deployment = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Nothing reads this option: units render with or without it. See
-        nixidae/nixidae#2073.
-      '';
-    };
-
     fieldManager = lib.mkOption {
       type = lib.types.str;
       default = "ekn";

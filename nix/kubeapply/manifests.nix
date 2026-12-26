@@ -120,7 +120,6 @@ let
   # ./default.nix), because that is where the unit label is stamped.
   unitWith = objects: {
     ekn.environment = "kubeapply";
-    deployment.enable = true;
     deployment.deployBranch = "deploy";
     deployment.units.bootstrap.modules = [ { kubernetes.objects.${namespace} = objects; } ];
   };
