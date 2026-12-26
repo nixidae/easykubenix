@@ -55,12 +55,13 @@ async def encrypt(cp: Machine, settings: dict[str, Any], value: str) -> None:
         "metadata": {"name": "app", "namespace": settings["credentialsNamespace"]},
         "data": {"config": value},
     }
-    await cp.succeed(f"printf %s {shlex.quote(json.dumps(manifest))} > /root/plain.json")
+    await cp.files.write_text("/root/plain.json", json.dumps(manifest))
     await cp.succeed(
         f"sops --encrypt --age $(age-keygen -y {AGE_KEY}) --encrypted-regex '^data$'"
         f" --input-type json --output-type json /root/plain.json > {ENCRYPTED}"
     )
-    await cp.fail(f"grep --quiet --fixed-strings {value} {ENCRYPTED}")
+    if value in await cp.files.read_text(ENCRYPTED):
+        raise MachineError(f"[{cp.name}] sops left the value readable in {ENCRYPTED}")
 
 
 def leaks(output: str, values: list[str]) -> list[str]:
@@ -81,15 +82,15 @@ async def test(vms: Machines) -> None:
         f"let c = builtins.fromJSON (builtins.readFile {settings['credentialsInstance']}); in"
         f' {{ config = c // {{ kubernetes = c.kubernetes // {{ rawFiles = [ {{ path = "{ENCRYPTED}"; }} ]; }}; }}; }}'
     )
-    await cp.succeed(f"printf %s {shlex.quote(instance)} > {INSTANCE}")
+    await cp.files.write_text(INSTANCE, instance)
     broken = instance.replace("rawFiles = [", f'rawFiles = [ {{ path = "{UNSERVED}"; }}')
-    await cp.succeed(f"printf %s {shlex.quote(broken)} > {BROKEN}")
+    await cp.files.write_text(BROKEN, broken)
     unserved = {
         "apiVersion": "ekn.example.com/v1",
         "kind": "Unserved",
         "metadata": {"name": "x", "namespace": namespace},
     }
-    await cp.succeed(f"printf %s {shlex.quote(json.dumps(unserved))} > {UNSERVED}")
+    await cp.files.write_text(UNSERVED, json.dumps(unserved))
 
     async def stored() -> dict[str, str]:
         secret = await Secret.get("login", namespace=namespace, api=api)
