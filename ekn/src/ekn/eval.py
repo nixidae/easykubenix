@@ -171,6 +171,11 @@ class CacheConfigResult(BaseModel):
     # `ekn.cacheAcceptNewHostKeys`. See `ssh_opts_for_push`.
     cache_accept_new_host_keys: bool = True
 
+    @property
+    def pushes(self) -> bool:
+        """Whether there is a destination, and a path to send to it."""
+        return bool(self.cache_to and self.cache_paths)
+
 
 class SopsAgeIdentity(BaseModel):
     """Validated `kubernetes.sopsAgeIdentities` entry -- see

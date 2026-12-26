@@ -950,7 +950,7 @@ class AssertCached(Command):
     )
     trusted_key: list[str] = opt(
         help="A public key the nodes trust, repeatable: a held path that none of them signed fails. "
-        "None given checks no signature. This command signs nothing; `ekn kubeapply` does.",
+        "None given checks no signature. This command gets nothing signed; `ekn kubeapply` and `ekn deploy` do.",
     )
 
     async def run(self) -> None:

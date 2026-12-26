@@ -18,8 +18,8 @@ from typing import Any, Protocol
 
 import pytest
 
-from ekn import release, storecheck
-from ekn.eval import DeployEvaluation, GitOpsManifestsResult, Instance
+from ekn import cachepush, release, storecheck
+from ekn.eval import CacheConfigResult, DeployEvaluation, GitOpsManifestsResult, Instance
 from ekn.release import ReleaseError, assert_committed_fetchable
 
 _FILES = [
@@ -36,11 +36,15 @@ class _Recorder:
     def __init__(self, raises: Exception | None = None) -> None:
         self.calls: list[tuple[set[str], list[str]]] = []
         self.trusted_keys: list[list[str]] = []
+        self.resigns: list[object] = []
         self.raises = raises
 
-    async def __call__(self, roots: set[str], *, substituters: Any, trusted_keys: Any = (), **_kwargs: Any) -> None:
+    async def __call__(
+        self, roots: set[str], *, substituters: Any, trusted_keys: Any = (), resign: object = None
+    ) -> None:
         self.calls.append((roots, list(substituters)))
         self.trusted_keys.append(list(trusted_keys))
+        self.resigns.append(resign)
         if self.raises is not None:
             raise self.raises
 
@@ -119,20 +123,58 @@ class TestTheKeysTheNodesTrust:
         with pytest.raises(ReleaseError, match="no signature"):
             await release.commit(Instance(file="."), message="test")
         assert rec.trusted_keys == [[self._KEY]]
+        assert rec.resigns == [None], "ekn commit writes to no cache"
 
-    async def test_deploy_refuses_an_unsigned_path(
+    async def _deploy_refused(
+        self, rec: _Recorder, monkeypatch: pytest.MonkeyPatch, cache: CacheConfigResult, *, cache_push: bool
+    ) -> None:
+        async def evaluate(_instance: Instance, **kwargs: bool) -> DeployEvaluation:
+            return DeployEvaluation(
+                gitops=self._evaluated(), validation=None, tofu_units=None, cache=cache if kwargs["cache"] else None
+            )
+
+        async def push(_cfg: CacheConfigResult, **_kwargs: bool) -> None:
+            assert rec.calls == [], "the check came before the push"
+
+        monkeypatch.setattr(release, "evaluate_deploy_config", evaluate)
+        monkeypatch.setattr(cachepush, "push_cache_config", push)
+
+        options = release.DeployOptions(verify=False, cache_push=cache_push, message="test")
+        with pytest.raises(ReleaseError, match="no signature"):
+            await release.deploy(Instance(file="."), options)
+        assert rec.trusted_keys == [[self._KEY]]
+
+    async def test_deploy_gets_an_unsigned_path_signed(
         self, recorder: InstallRecorder, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         rec = recorder(storecheck.StorePathsUnsignedError("no signature"))
+        cache = CacheConfigResult(cache_to=["ssh-ng://cache.example"], cache_paths=[_NODE_ENV])
 
-        async def evaluate(_instance: Instance, **_kwargs: bool) -> DeployEvaluation:
-            return DeployEvaluation(gitops=self._evaluated(), validation=None, tofu_units=None, cache=None)
+        await self._deploy_refused(rec, monkeypatch, cache, cache_push=True)
 
-        monkeypatch.setattr(release, "evaluate_deploy_config", evaluate)
+        assert rec.resigns == [storecheck.resend_unsigned]
 
-        with pytest.raises(ReleaseError, match="no signature"):
-            await release.deploy(Instance(file="."), release.DeployOptions(verify=False, message="test"))
-        assert rec.trusted_keys == [[self._KEY]]
+    @pytest.mark.parametrize(
+        ("cache", "cache_push"),
+        [
+            pytest.param(CacheConfigResult(cache_paths=[_NODE_ENV]), True, id="no-cacheTo"),
+            pytest.param(CacheConfigResult(cache_to=["ssh-ng://cache.example"]), True, id="no-paths"),
+            pytest.param(
+                CacheConfigResult(cache_to=["ssh-ng://cache.example"], cache_paths=[_NODE_ENV]),
+                False,
+                id="no-cache-push",
+            ),
+        ],
+    )
+    async def test_a_deploy_that_pushes_nothing_only_refuses(
+        self, recorder: InstallRecorder, monkeypatch: pytest.MonkeyPatch, cache: CacheConfigResult, cache_push: bool
+    ) -> None:
+        """Getting a path signed writes to the cache."""
+        rec = recorder(storecheck.StorePathsUnsignedError("no signature"))
+
+        await self._deploy_refused(rec, monkeypatch, cache, cache_push=cache_push)
+
+        assert rec.resigns == [None]
 
 
 class TestWhenItDoesNothing:

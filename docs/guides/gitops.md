@@ -37,7 +37,8 @@ the engine can sync as soon as the branch moves.
 `ekn commit` copies no store paths. When `ekn.assertCached` names caches, which
 `ekn.cacheTo` does by default, both commands ask them for each path in the
 files. They stop when a cache does not have one, or when no key in
-`ekn.assertCachedKeys` signed it.
+`ekn.assertCachedKeys` signed it. `ekn deploy` first
+[asks the cache to sign such a path](apply.md#push-the-store-paths).
 
 Set `deployment.sourceBranch` to also save the source tree of each deploy on a
 second branch.

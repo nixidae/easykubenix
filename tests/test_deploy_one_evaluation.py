@@ -55,7 +55,7 @@ async def test_a_deploy_reads_one_evaluation(monkeypatch: pytest.MonkeyPatch, ve
     async def push(cfg: CacheConfigResult, **_kwargs: Any) -> None:
         pushed.append(cfg)
 
-    async def fetchable(*_args: Any) -> None:
+    async def fetchable(*_args: Any, **_kwargs: Any) -> None:
         return None
 
     async def finalize(*_args: Any, **_kwargs: Any) -> None:

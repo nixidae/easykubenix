@@ -88,6 +88,7 @@ that the cluster is not ready for. Two settings on an object help it:
 - `ekn.probe` describes a dry run that shows when an admission policy is
   active. Later groups wait for it.
 
+(push-the-store-paths)=
 ## Push the store paths
 
 A pod can mount a Nix store path, for example through
@@ -105,6 +106,10 @@ missing.
 A node also needs a signature that it trusts on each path. Set
 `ekn.assertCachedKeys` to the `trusted-public-keys` of the nodes. `ekn kubeapply`,
 `ekn commit` and `ekn deploy` then refuse a path that none of these keys signed.
+Before they refuse, `ekn kubeapply` and `ekn deploy` send the path to the cache
+again, and a pynixd with `sign_added_paths` signs what a trusted user sends.
+`ekn commit` never sends a path. `ekn deploy` sends none when it pushes none, for
+example with `--no-cache-push`.
 A pynixd that nixkube installs does not sign by default
 (nixidae/nixidae#2098).
 [The parts in the cluster](https://nixidae.org/nixkube/architecture/cluster.html)

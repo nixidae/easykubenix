@@ -138,6 +138,9 @@ that decrypts the secrets, when the cluster has none.
    follows.
 3. **Copy the store paths** to the caches, as `ekn kubeapply` does.
 4. **Can a node get every path?** `ekn` asks the caches for the paths in the files.
+   When a cache has a path that no key in `ekn.assertCachedKeys` signed, `ekn` sends
+   the path again, so that the cache can sign it, and then asks again. A deploy that
+   copies nothing in step 3 also sends nothing here.
 5. **Move the branch.** The new commit contains the files of this evaluation and
    nothing else, so an old file disappears. Your working copy does not change. The
    branch moves last: an engine can apply it immediately.
@@ -147,7 +150,8 @@ that decrypts the secrets, when the cluster has none.
    does not delete them.
 
 `ekn commit` does steps 1, 4 and 5 only. It copies no store path, so it refuses a
-commit when no cache in `ekn.assertCached` has one of them.
+commit when no cache in `ekn.assertCached` has one of them, or when one of them has no
+signature that the nodes trust.
 
 A unit with `modules` of its own is written to the branch, but steps 2 and 3 do not
 include it. When only such a unit names a store path, and no cache has it, step 4

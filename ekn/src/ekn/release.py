@@ -81,7 +81,11 @@ async def resolve(instance: Instance, *, skip_crds: bool = False) -> GitOpsFiles
 
 
 async def assert_committed_fetchable(
-    files: list[tuple[str, str]], substituters: list[str], trusted_keys: Sequence[str] = ()
+    files: list[tuple[str, str]],
+    substituters: list[str],
+    trusted_keys: Sequence[str] = (),
+    *,
+    resign: storecheck.Resign | None = None,
 ) -> None:
     """Refuse to move a branch naming a store path no node can fetch, or accept.
 
@@ -98,7 +102,8 @@ async def assert_committed_fetchable(
     this machine: a workstation holding the path in its own store would pass
     a check the cluster still fails. Empty is off. *trusted_keys*
     (`ekn.assertCachedKeys`) also refuses a held path that none of them
-    signed. This check signs nothing.
+    signed. *resign* gets those paths signed first, which writes to the
+    cache; without it, this only reads.
     """
     if not substituters:
         return
@@ -109,7 +114,9 @@ async def assert_committed_fetchable(
         return
     with timed_stage("commit: assert every committed store path is fetchable"):
         try:
-            await storecheck.assert_fetchable(paths, substituters=substituters, trusted_keys=trusted_keys)
+            await storecheck.assert_fetchable(
+                paths, substituters=substituters, trusted_keys=trusted_keys, resign=resign
+            )
         except (storecheck.StorePathsUnavailableError, storecheck.NoSubstitutersError) as exc:
             raise ReleaseError(str(exc)) from exc
 
@@ -254,8 +261,15 @@ async def deploy(
     elif evaluation.cache is not None:
         with timed_stage("deploy: cache-push (total, incl. network copy)"):
             await cachepush.push_cache_config(evaluation.cache, allow_failure=options.cache_allow_failure)
+    # Getting a path signed writes to the cache, so only a deploy that pushes there does it.
+    pushes = options.cache_push and evaluation.cache is not None and evaluation.cache.pushes
     # After the push, so a path this run just published counts.
-    await assert_committed_fetchable(release.files, release.assert_cached, release.assert_cached_keys)
+    await assert_committed_fetchable(
+        release.files,
+        release.assert_cached,
+        release.assert_cached_keys,
+        resign=storecheck.resend_unsigned if pushes else None,
+    )
     with timed_stage("deploy: commit (total, incl. git push)"):
         await finalize(release, message, prepared, push=options.push, remote=options.remote, repo=repo)
 

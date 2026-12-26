@@ -480,11 +480,16 @@ in
         no signature, the apply passed, and no node could mount the new
         environment.
 
-        `ekn kubeapply` alone gets such a path signed first. It sends the path
-        again from this machine's store to the substituter that holds it,
-        and pynixd with `sign_added_paths` signs an admin's add whose NAR
-        hash and references match what it holds. Then the check asks again,
-        and refuses the paths that are still unsigned.
+        `ekn kubeapply` and `ekn deploy` get such a path signed first. They
+        send the path again from this machine's store to the substituter that
+        holds it, and pynixd with `sign_added_paths` signs an admin's add
+        whose NAR hash and references match what it holds. Then the check asks
+        again, and refuses the paths that are still unsigned.
+
+        `ekn commit` only refuses, because it writes to no cache. So does
+        `ekn deploy` when it pushes nothing: `ekn.cacheTo` is `null`,
+        `--no-cache-push` is set, or the manifests that it pushes name no
+        store path.
 
         The nodes' list, not `ekn.buildStoreKeys`: a node usually also trusts
         `cache.nixos.org-1`, and a path that only that key signed is fine.
