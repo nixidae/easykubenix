@@ -1636,11 +1636,27 @@ class _NarSized(Protocol):
 
 
 class ClosureReader(Protocol):
-    """The reads `_closure_size` makes of a store; `AsyncStore` is one."""
+    """The reads `_closure_size` makes of the source; `AsyncStore` is one."""
 
     async def compute_fs_closure(self, paths: list[StorePath], /) -> list[StorePath]: ...
 
     async def query_path_info(self, path: StorePath, /) -> _NarSized: ...
+
+
+class ValidPathsReader(Protocol):
+    """The read `_closure_size` makes of the destination; `AsyncStore` is one."""
+
+    async def query_valid_paths(self, paths: list[StorePath], /) -> list[StorePath]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ClosureSize:
+    """A closure, and the part of it that the destination lacks."""
+
+    paths: int
+    nar_bytes: int
+    missing_paths: int
+    missing_nar_bytes: int
 
 
 class PathChecker(Protocol):
@@ -1649,22 +1665,23 @@ class PathChecker(Protocol):
     async def is_valid_path(self, path: StorePath, /) -> bool: ...
 
 
-async def _closure_size(source: ClosureReader, paths: list[str]) -> tuple[int, int]:
-    """How many paths the copy covers, and their NAR size, read from *source*.
+async def _closure_size(source: ClosureReader, dest: ValidPathsReader, paths: list[str]) -> ClosureSize:
+    """How much the copy covers, and how much of it *dest* lacks, in paths and NAR bytes.
 
-    **The whole closure, and not the part the destination lacks.** The count
-    a reader wants is "3 of 19". huggorm's `query_valid_paths` asks the
-    destination for the whole set at once, and easykubenix issue #26 is
-    using it; until then this reads the source alone.
-
-    `compute_fs_closure` and `query_path_info` both read the local store, so
-    the whole function is SQLite reads and no network.
+    The sizes come from *source*, a local store. *dest* answers one query for
+    the whole closure, as the copy itself asks it. What *dest* lacks is the
+    most that goes over the link: it can fetch a part from its substituters.
     """
     closure = await source.compute_fs_closure([nix.store_path(path) for path in paths])
-    nar_bytes = 0
+    held = {path.to_string() for path in await dest.query_valid_paths(closure)} if closure else set()
+    nar_bytes = missing_paths = missing_nar_bytes = 0
     for member in closure:
-        nar_bytes += (await source.query_path_info(member)).nar_size()
-    return len(closure), nar_bytes
+        size = (await source.query_path_info(member)).nar_size()
+        nar_bytes += size
+        if member.to_string() not in held:
+            missing_paths += 1
+            missing_nar_bytes += size
+    return ClosureSize(len(closure), nar_bytes, missing_paths, missing_nar_bytes)
 
 
 class UnrealisedPathsError(EknError):
@@ -1760,20 +1777,13 @@ async def push_closure_to_store(  # noqa: PLR0913 -- tracked complexity/arg-coun
                     check_sigs=check_sigs,
                     substitute=substitute_on_destination,
                 )
-            count, nar_bytes = await _closure_size(source, paths)
-            # **`closure_` on both, because neither is the size of the
-            # transfer.** They measure what has to be *present* on the
-            # destination, and on a converged cluster almost all of it
-            # already is. `paths=3495 mib=7928.1` read as "moving 7.9 GiB"
-            # and cost a debugging session a day: three pushes of this
-            # closure all logged that figure while pynixd's volume grew from
-            # 9.5G to 9.6G in total. What actually moves needs the
-            # destination's answer, which is easykubenix issue #26 -- see
-            # `_closure_size`. Until then the names carry the caveat.
+            size = await _closure_size(source, dest, paths)
             _log.info(
                 "ensuring closure",
-                closure_paths=count,
-                closure_mib=round(nar_bytes / _MIB, 1),
+                closure_paths=size.paths,
+                closure_mib=round(size.nar_bytes / _MIB, 1),
+                missing_paths=size.missing_paths,
+                missing_mib=round(size.missing_nar_bytes / _MIB, 1),
                 to=to,
             )
             started = time.monotonic()
@@ -1785,8 +1795,9 @@ async def push_closure_to_store(  # noqa: PLR0913 -- tracked complexity/arg-coun
             )
             _log.info(
                 "closure present",
-                closure_paths=count,
-                closure_mib=round(nar_bytes / _MIB, 1),
+                closure_paths=size.paths,
+                added_paths=size.missing_paths,
+                added_mib=round(size.missing_nar_bytes / _MIB, 1),
                 seconds=round(time.monotonic() - started, 1),
                 to=to,
             )

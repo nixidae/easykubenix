@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from ekn.eval import UnrealisedPathsError, _closure_size, _refuse_unrealised
+from ekn.eval import ClosureSize, UnrealisedPathsError, _closure_size, _refuse_unrealised
 from ekn.nix import store_path
 
 if TYPE_CHECKING:
@@ -58,16 +58,48 @@ class _FakeSource:
         return _FakeInfo(self.sizes[_full(path)])
 
 
+class _FakeDest:
+    """A store that holds *valid*, and counts the queries."""
+
+    def __init__(self, *valid: str) -> None:
+        self.valid = set(valid)
+        self.queries = 0
+
+    async def query_valid_paths(self, paths: list[StorePath]) -> list[StorePath]:
+        self.queries += 1
+        return [path for path in paths if _full(path) in self.valid]
+
+
 async def test_it_counts_the_closure_and_not_the_named_paths() -> None:
     source = _FakeSource(
         closures={_p("a", "top"): [_p("a", "top"), _p("b", "dep")]},
         sizes={_p("a", "top"): 1000, _p("b", "dep"): 2000},
     )
 
-    count, nar_bytes = await _closure_size(source, [_p("a", "top")])
+    size = await _closure_size(source, _FakeDest(), [_p("a", "top")])
 
-    assert count == 2, "one named path whose closure is two"
-    assert nar_bytes == 3000
+    assert size == ClosureSize(paths=2, nar_bytes=3000, missing_paths=2, missing_nar_bytes=3000)
+
+
+@pytest.mark.parametrize(
+    ("held", "missing"),
+    [((), (3, 700)), (("b", "c"), (1, 100)), (("a", "b", "c"), (0, 0))],
+    ids=["none", "some", "all"],
+)
+async def test_what_the_destination_lacks_is_counted_apart(held: tuple[str, ...], missing: tuple[int, int]) -> None:
+    """7.9 GiB of closure read as 7.9 GiB in transit, on a destination that held nearly all of it."""
+    names = {letter: _p(letter, "x") for letter in "abc"}
+    source = _FakeSource(
+        closures={names["a"]: list(names.values())},
+        sizes={names["a"]: 100, names["b"]: 200, names["c"]: 400},
+    )
+    dest = _FakeDest(*(names[letter] for letter in held))
+
+    size = await _closure_size(source, dest, [names["a"]])
+
+    assert (size.paths, size.nar_bytes) == (3, 700)
+    assert (size.missing_paths, size.missing_nar_bytes) == missing
+    assert dest.queries == 1, "one round trip, however large the closure is"
 
 
 async def test_a_shared_dependency_is_counted_once() -> None:
@@ -81,16 +113,17 @@ async def test_a_shared_dependency_is_counted_once() -> None:
         sizes={_p("a", "one"): 10, _p("b", "two"): 20, shared: 500},
     )
 
-    count, nar_bytes = await _closure_size(source, [_p("a", "one"), _p("b", "two")])
+    size = await _closure_size(source, _FakeDest(), [_p("a", "one"), _p("b", "two")])
 
-    assert count == 3, "three distinct paths, not four"
-    assert nar_bytes == 530, "the shared path is counted once, not twice"
+    assert size.paths == 3, "three distinct paths, not four"
+    assert size.nar_bytes == 530, "the shared path is counted once, not twice"
     assert source.info_calls.count(shared) == 1, "and it is asked about once"
 
 
 async def test_no_paths_is_no_copy_and_no_crash() -> None:
-    count, nar_bytes = await _closure_size(_FakeSource({}, {}), [])
-    assert (count, nar_bytes) == (0, 0)
+    dest = _FakeDest()
+    assert await _closure_size(_FakeSource({}, {}), dest, []) == ClosureSize(0, 0, 0, 0)
+    assert dest.queries == 0
 
 
 class TestRefusingAnUnrealisedPush:
