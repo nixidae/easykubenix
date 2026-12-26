@@ -203,7 +203,7 @@ async def cluster_diff(
     objects: list[Manifest],
     *,
     api: Api,
-    field_manager: str = "ekn",
+    field_manager: str,
     skip_crds: bool = False,
     encrypted: frozenset[str] = frozenset(),
 ) -> str:
@@ -213,6 +213,10 @@ async def cluster_diff(
     doesn't exist yet). Doesn't apply, prune, or wait on anything -- purely
     a preview of what `ekn kubeapply`/`ekn validate` would actually change.
     With `skip_crds`, CRDs are excluded before discovery, live reads, and dry runs.
+
+    `field_manager` is the one the apply uses: the server removes a field only
+    when its owner stops sending it, so under another name a volume that changes
+    its type is refused for having two.
 
     `encrypted` holds the labels of objects that were SOPS-decrypted. A Secret
     is blanked field by field; any other flagged kind has every value hidden

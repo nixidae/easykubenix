@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from libpynix import build_parser
@@ -107,18 +107,18 @@ async def test_clusterdiff_filters_before_decryption_and_keeps_cluster_fence(
     ]
     cfg = KubeApplyConfigResult.model_validate(
         {
-            "groups": [{"unit": None, "field_manager": "ekn", "objects": objects}],
+            "groups": [{"unit": None, "field_manager": "argocd-controller", "objects": objects}],
             "environment": "test",
             "resource_priority": {},
             "sops_age_identities": [],
         }
     )
-    selected = objects[1:] if skip_crds else objects
+    selected: list[dict[str, Any]] = objects[1:] if skip_crds else objects
     decrypted: list[object] = []
     calls: list[str] = []
     api = object()
 
-    async def evaluate(*_args: object) -> KubeApplyConfigResult:
+    async def evaluate(*_args: object, **_kwargs: object) -> KubeApplyConfigResult:
         return cfg
 
     async def decrypt(manifest: object) -> object:
@@ -134,8 +134,14 @@ async def test_clusterdiff_filters_before_decryption_and_keeps_cluster_fence(
         calls.append("fence")
 
     async def diff(manifests: object, **kwargs: object) -> str:
-        assert manifests == selected
-        assert kwargs == {"api": api, "skip_crds": skip_crds, "encrypted": frozenset()}
+        label = {"ekn.dev/environment": "test"}
+        assert manifests == [{**obj, "metadata": {**obj["metadata"], "labels": label}} for obj in selected]
+        assert kwargs == {
+            "api": api,
+            "field_manager": "argocd-controller",
+            "skip_crds": skip_crds,
+            "encrypted": frozenset(),
+        }
         calls.append("diff")
         return "visible custom resource diff\n"
 
@@ -170,7 +176,7 @@ async def test_diff_flags_sops_objects_for_value_hiding(monkeypatch: pytest.Monk
     api = object()
     seen: dict[str, object] = {}
 
-    async def evaluate(*_args: object) -> KubeApplyConfigResult:
+    async def evaluate(*_args: object, **_kwargs: object) -> KubeApplyConfigResult:
         return cfg
 
     async def decrypt(manifest: dict[str, object]) -> dict[str, object]:

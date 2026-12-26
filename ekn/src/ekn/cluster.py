@@ -7,13 +7,14 @@ with `clusterfence.require` before it reads or writes anything.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import structlog
+from kappy.apply import with_environment_label
 
 from ekn import clusterfence, kubeclient, seeds
 from ekn.clusterdiff import _object_label, cluster_diff
-from ekn.engine import FIELD_MANAGER
+from ekn.engine import ENVIRONMENT_LABEL, FIELD_MANAGER
 from ekn.errors import EknError
 from ekn.eval import evaluate_kubeapply_config
 from ekn.reclaim import reclaim as reclaim_objects
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
     from ekn.eval import Instance, KubeApplyConfigResult
 
 _log = structlog.get_logger()
+
+_CRD_KIND: Final = "CustomResourceDefinition"
 
 
 class ReclaimError(EknError):
@@ -44,24 +47,45 @@ async def diff(
     instance: Instance,
     *,
     targets: Sequence[str] = (),
+    exclude: Sequence[str] = (),
     skip_crds: bool = False,
     unidentified_cluster: bool = False,
 ) -> str:
-    """A unified diff of what a server-side apply of *instance* would change on the cluster. Empty: nothing."""
-    cfg = await evaluate_kubeapply_config(instance, targets)
-    selected = [obj for obj in cfg.objects if not (skip_crds and obj.get("kind") == "CustomResourceDefinition")]
-    objects = [await maybe_decrypt(obj) for obj in selected]
+    """A unified diff of what a server-side apply of *instance* would change on the cluster. Empty: nothing.
+
+    *targets* and *exclude* select units as `kubeapply` does. Each group is
+    asked about as the field manager that applies it.
+    """
+    cfg = await evaluate_kubeapply_config(instance, targets, exclude=exclude)
+    groups = [
+        (group.field_manager, [obj for obj in group.objects if not (skip_crds and obj.get("kind") == _CRD_KIND)])
+        for group in cfg.groups
+    ]
+    decrypted = [(manager, sources, [await maybe_decrypt(obj) for obj in sources]) for manager, sources in groups]
     # An object that carried a `sops:` block holds a decrypted credential in
     # some field. `cluster_diff` hides every value of such an object once it is
     # not a Secret, keyed on the label computed from the decrypted object.
     # nixidae/security#68.
     encrypted = frozenset(
-        _object_label(decrypted)
-        for source, decrypted in zip(selected, objects, strict=True)
+        _object_label(plain)
+        for _manager, sources, objects in decrypted
+        for source, plain in zip(sources, objects, strict=True)
         if isinstance(source.get("sops"), dict)
     )
     api = await connect(cfg, unidentified_cluster=unidentified_cluster)
-    return await cluster_diff(objects, api=api, skip_crds=skip_crds, encrypted=encrypted)
+    return "".join(
+        [
+            await cluster_diff(
+                # The apply stamps this label too.
+                [with_environment_label(obj, ENVIRONMENT_LABEL, cfg.environment) for obj in objects],
+                api=api,
+                field_manager=manager,
+                skip_crds=skip_crds,
+                encrypted=encrypted,
+            )
+            for manager, _sources, objects in decrypted
+        ]
+    )
 
 
 async def expected_seeds(

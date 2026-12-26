@@ -192,7 +192,7 @@ class TestClusterDiff:
                 ("PATCH", "configmaps/cfg"): cfg,
             }
         )
-        result = await cluster_diff([crd, cfg], api=api.as_api(), skip_crds=skip_crds)
+        result = await cluster_diff([crd, cfg], api=api.as_api(), field_manager="ekn", skip_crds=skip_crds)
         assert "+  key: updated" in result
         assert ("CustomResourceDefinition" in result) is (not skip_crds)
         crd_calls = [(method, url) for method, url, _ in api.calls if url == crd_url]
@@ -208,7 +208,7 @@ class TestClusterDiff:
             "metadata": {"name": "probes.example.org"},
         }
         api = FakeApi({})
-        assert await cluster_diff([crd], api=api.as_api(), skip_crds=True) == ""
+        assert await cluster_diff([crd], api=api.as_api(), field_manager="ekn", skip_crds=True) == ""
         assert api.calls == []
 
     async def test_no_diff_when_live_matches_predicted(self) -> None:
@@ -220,9 +220,26 @@ class TestClusterDiff:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         assert result == ""
+
+    async def test_asks_as_the_apply_does(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Another field manager predicts another result than the apply. nixidae#2127."""
+        spec = _config_map("cfg", {"key": "value"})
+        managers: list[str] = []
+
+        async def ssa_apply(_obj: object, *, field_manager: str, dry_run: bool) -> dict[str, Any]:
+            assert dry_run
+            managers.append(field_manager)
+            return spec
+
+        monkeypatch.setattr(clusterdiff, "ssa_apply", ssa_apply)
+        api = FakeApi({("GET", "configmaps/cfg"): spec})
+
+        await cluster_diff([spec], api=api.as_api(), field_manager="argocd-controller")
+
+        assert managers == ["argocd-controller"]
 
     async def test_diff_for_new_object(self) -> None:
         spec = _config_map("brand-new", {"key": "value"})
@@ -233,7 +250,7 @@ class TestClusterDiff:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         assert "live/default/ConfigMap/brand-new" in result
         assert "predicted/default/ConfigMap/brand-new" in result
@@ -250,7 +267,7 @@ class TestClusterDiff:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         assert "-  key: old" in result
         assert "+  key: updated" in result
@@ -270,7 +287,7 @@ class TestClusterDiff:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         assert "argocd/ConfigMap/argocd-cm" in result
         assert "+data:" in result
@@ -291,7 +308,7 @@ class TestClusterDiff:
             }
         )
 
-        result = await cluster_diff([application, cfg], api=api.as_api())
+        result = await cluster_diff([application, cfg], api=api.as_api(), field_manager="ekn")
 
         assert "argocd/Application/bootstrap" in result
         assert "not yet registered" in result
@@ -361,7 +378,7 @@ class TestSecretValuesNeverPrinted:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         for leak in ("new-pw", "old-pw", "ci", _b64("new-pw"), _b64("old-pw"), _b64("ci")):
             assert leak not in result, f"{leak!r} leaked into the diff"
@@ -379,7 +396,7 @@ class TestSecretValuesNeverPrinted:
             }
         )
 
-        assert await cluster_diff([spec], api=api.as_api()) == ""
+        assert await cluster_diff([spec], api=api.as_api(), field_manager="ekn") == ""
 
     async def test_new_secret_shows_keys_not_values(self) -> None:
         # Values chosen not to be substrings of their own key names.
@@ -391,7 +408,7 @@ class TestSecretValuesNeverPrinted:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         assert "+  password:" in result
         assert "+  token:" in result
@@ -408,7 +425,7 @@ class TestSecretValuesNeverPrinted:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         for leak in ("new-pw", "old-pw", _b64("old-pw")):
             assert leak not in result, f"{leak!r} leaked into the diff"
@@ -426,7 +443,7 @@ class TestSecretValuesNeverPrinted:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         assert "fresh/Secret/creds" in result
         assert "plain-pw" not in result, "plaintext leaked on the missing-namespace path"
@@ -452,7 +469,7 @@ class TestSecretValuesNeverPrinted:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
 
         for leak in ("new-token", "old-token", "kept", "$ekn:env:", _b64("new-token"), _b64("kept")):
             assert leak not in result, f"{leak!r} leaked into the diff"
@@ -482,7 +499,9 @@ class TestEncryptedNonSecret:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"default/ConfigMap/app"}))
+        result = await cluster_diff(
+            [spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset({"default/ConfigMap/app"})
+        )
 
         assert "default/ConfigMap/app" in result
         assert "zzz111" not in result
@@ -498,7 +517,9 @@ class TestEncryptedNonSecret:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"default/ConfigMap/app"}))
+        result = await cluster_diff(
+            [spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset({"default/ConfigMap/app"})
+        )
 
         assert result == ""
 
@@ -511,7 +532,9 @@ class TestEncryptedNonSecret:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"default/ConfigMap/app"}))
+        result = await cluster_diff(
+            [spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset({"default/ConfigMap/app"})
+        )
 
         assert "default/ConfigMap/app" in result
         assert "zzz111" not in result
@@ -527,7 +550,9 @@ class TestEncryptedNonSecret:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset({"fresh/ConfigMap/app"}))
+        result = await cluster_diff(
+            [spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset({"fresh/ConfigMap/app"})
+        )
 
         assert "fresh/ConfigMap/app" in result
         assert "zzz111" not in result
@@ -544,6 +569,6 @@ class TestEncryptedNonSecret:
             }
         )
 
-        result = await cluster_diff([spec], api=api.as_api(), encrypted=frozenset())
+        result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset())
 
         assert "+  key: updated" in result

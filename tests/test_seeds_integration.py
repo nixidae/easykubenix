@@ -402,14 +402,14 @@ async def test_clusterdiff_never_prints_a_secret_value(
 
     # Steady state: the same value, the sibling unset. No value, no false change.
     monkeypatch.setenv(VARIABLE, "diff-secret")
-    unchanged = await cluster_diff(objects, api=api)
+    unchanged = await cluster_diff(objects, api=api, field_manager="ekn")
     assert "diff-secret" not in unchanged, "the live credential leaked into the diff"
     assert "diff-token" not in unchanged, "the sibling credential leaked into the diff"
     assert clusterdiff._REDACTED_CHANGED not in unchanged, "an unchanged seed read as changed"
 
     # Rotated: the password changes. The key is flagged, the value is not.
     monkeypatch.setenv(VARIABLE, "rotated-secret")
-    rotated = await cluster_diff(objects, api=api)
+    rotated = await cluster_diff(objects, api=api, field_manager="ekn")
     for leak in ("diff-secret", "rotated-secret", "diff-token"):
         assert leak not in rotated, f"{leak!r} leaked into the diff"
     assert clusterdiff._REDACTED_CHANGED in rotated, "a rotated credential did not show as changed"

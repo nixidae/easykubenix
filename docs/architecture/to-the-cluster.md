@@ -168,9 +168,8 @@ the unit copies its paths.
 | `ekn deploy` | the units and the list | the caches, the branch |
 | `ekn tofu apply` | an OpenTofu unit | the infrastructure, and the state of OpenTofu |
 
-`ekn clusterdiff` always asks as the field manager `ekn`. When
-`deployment.fieldManager` has another name, the real apply can change other fields
-than the ones shown (nixidae/nixidae#2127).
+`ekn clusterdiff` asks as the field manager that `ekn kubeapply` uses for each
+unit, and with the same `ekn.dev/environment` label.
 
 An OpenTofu unit has no objects and no labels. The state of OpenTofu is the memory of
 what exists. [Run OpenTofu](../guides/opentofu.md) follows that way.
