@@ -34,6 +34,7 @@ command
 options
 options-tofu
 options-root
+library
 schema-check
 changelog
 ```

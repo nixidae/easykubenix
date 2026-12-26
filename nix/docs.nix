@@ -10,6 +10,11 @@
 callPackage ./shared/sphinx-site.nix { } {
   name = "easykubenix";
   root = ../.;
+  # The functions of the library page, read from their doc comments.
+  files = [
+    ../eval.nix
+    ../easykubenix/lib
+  ];
   pythonEnv = eknDocsEnv;
   # ekn imports pygit2, which refuses to start with no trust store. The
   # package's setup hook names it.
