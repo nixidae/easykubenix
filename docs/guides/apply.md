@@ -16,7 +16,9 @@ $ ekn --file deployment.nix kubeapply
 object of the kind `Secret` it hides the values of `data` and `stringData`:
 `<redacted: changed>` marks a key whose value would change. For another kind from a
 [SOPS file](secrets.md#commit-an-encrypted-file) it shows one line, which says whether
-the object would be created or change.
+the object would be created or change. When no variable of an object with
+[`ekn.envSeed`](secrets.md#read-a-variable-at-apply-time) is set, `clusterdiff` does not
+compare the object, and one line names the variables.
 
 ## Name the cluster
 
@@ -92,7 +94,10 @@ ekn.cacheTo = "ssh-ng://nix@cache.example.com";
 and then ask the cache for the whole closure. They stop when a path is
 missing.
 
-A node also needs a signature that it trusts on each path. A pynixd that nixkube
-installs does not sign by default (nixidae/nixidae#2098).
+A node also needs a signature that it trusts on each path. Set
+`ekn.assertCachedKeys` to the `trusted-public-keys` of the nodes. `ekn kubeapply` then
+refuses a path that none of these keys signed. `ekn commit` and `ekn deploy` do not check
+signatures. A pynixd that nixkube installs does not sign by default
+(nixidae/nixidae#2098).
 [The parts in the cluster](https://nixidae.org/nixkube/architecture/cluster.html)
 shows the settings.

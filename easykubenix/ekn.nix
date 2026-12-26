@@ -342,11 +342,10 @@ in
       type = lib.types.nullOr lib.types.ints.positive;
       default = 600;
       description = ''
-        Seconds `ekn deploy` gives the push to `ekn.cacheTo` before it gives
-        up. `null` waits forever.
+        Seconds that `ekn deploy` and `ekn kubeapply` give the push to each
+        destination of `ekn.cacheTo`. `null` waits forever.
 
-        There is a default because forever is what it used to do. ssh has no
-        connect timeout of its own here, so a host that drops packets rather
+        Keep a limit: ssh has no connect timeout of its own here, so a host that drops packets rather
         than refusing them leaves the push in `SYN-SENT` until the kernel
         exhausts its SYN retries, with no output the whole time -- which
         reads as a slow validate or a hung process rather than as a cache
@@ -472,6 +471,9 @@ in
         keys here, `ekn.assertCached` also refuses a path that a substituter
         holds and that no one of these keys signed. A content-addressed
         path needs no signature, as on a node. Empty checks no signature.
+
+        `ekn kubeapply` makes this check. `ekn commit` and `ekn deploy` do
+        not check signatures.
 
         **A node refuses an unsigned substitute**, and a path the cache
         already holds is never sent again by `nix copy`, so a later push

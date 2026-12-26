@@ -1123,10 +1123,10 @@ in
       type = lib.types.bool;
       default = true;
       description = ''
-        Kubernetes `labels`/`annotations` are strictly `map[string]string` --
-        every value must be a string, anywhere a `labels` or `annotations`
-        attrset appears (not just top-level `metadata`: pod templates, job
-        templates, PVC templates etc. each carry their own).
+        Kubernetes accepts only strings as the values of `labels` and
+        `annotations`. This option covers the `metadata` of the object itself.
+        The labels deeper in an object, such as those of a pod template, stay
+        as you write them: write strings there.
 
         When enabled (the default), Nix `bool` values are converted via
         `lib.boolToString` and `int` values via `builtins.toString`

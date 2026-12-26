@@ -126,7 +126,7 @@ in
         Each unit's `fieldManager`, so a **whole-instance** apply can write
         each object as the manager its own unit declares.
 
-        A whole-instance apply is one group and wrote everything as
+        A whole-instance apply is one group and writes everything as
         the instance's default manager, even though every routed
         object carries the unit that names one. That is right for an apply
         that runs again -- it keeps conflict detection -- and wrong for a
@@ -350,9 +350,9 @@ in
                   after breaking a cluster badly enough that ArgoCD or the
                   CNI is gone.
 
-                  Not an ordering constraint. Objects from every contributing
-                  unit go into one apply, and `ekn.resourcePriority` orders
-                  that apply by kind as always.
+                  `ekn` applies each unit completely before the next one, the
+                  dependencies first. `ekn.resourcePriority` orders the objects
+                  inside one unit.
 
                   Each unit keeps its own prune scope, because
                   `ekn.dev/deployment-unit` is rendered per unit. Naming a
