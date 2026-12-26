@@ -25,7 +25,7 @@ import celoracle
 import pytest
 from anyio.streams.buffered import BufferedByteReceiveStream
 from celpy.evaluation import CELEvalError
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 
 from ekn.k8scel import NEWEST_MINOR
 from ekn.schemacel import CelChecker, Unsupported
@@ -114,6 +114,9 @@ async def test_a_literal(text: str, ask: Ask) -> None:
 
 
 @_SETTINGS
+@example(text="!-(dyn(0))")
+@example(text="!-([])")
+@example(text="-!(true)")
 @given(text=celexpressions.expressions(_SEEDS))
 async def test_an_expression(text: str, ask: Ask) -> None:
     if not _KNOWN.search(text):
