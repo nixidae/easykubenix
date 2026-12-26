@@ -1230,6 +1230,22 @@ class TestGitOpsTargetSubmoduleEndToEnd:
         # rather than anything about the object.
         assert "fieldManager" not in manifest
 
+    async def test_commit_reads_the_keys_the_nodes_trust(self, tmp_path: Path) -> None:
+        probe = tmp_path / "keys.nix"
+        probe.write_text(f"""
+            (import {PROJECT_ROOT} {{ }}).lib.easykubenix {{
+              modules = [{{
+                ekn.environment = "easykubenix";
+                ekn.assertCachedKeys = [ "nodes-1:key" ];
+                deployment.deployBranch = "deploy";
+              }}];
+            }}
+        """)
+
+        result = await evaluate_gitops_manifests(Instance(probe))
+
+        assert result.config.model_dump(by_alias=True)["ekn"].get("assertCachedKeys") == ["nodes-1:key"]
+
     async def test_kubeapply_target_applies_submodule_objects(self, tmp_path: Path) -> None:
         cfg = await evaluate_kubeapply_config(Instance(self._probe(tmp_path)), ["bootstrap"])
 

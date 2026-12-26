@@ -95,9 +95,9 @@ and then ask the cache for the whole closure. They stop when a path is
 missing.
 
 A node also needs a signature that it trusts on each path. Set
-`ekn.assertCachedKeys` to the `trusted-public-keys` of the nodes. `ekn kubeapply` then
-refuses a path that none of these keys signed. `ekn commit` and `ekn deploy` do not check
-signatures. A pynixd that nixkube installs does not sign by default
+`ekn.assertCachedKeys` to the `trusted-public-keys` of the nodes. `ekn kubeapply`,
+`ekn commit` and `ekn deploy` then refuse a path that none of these keys signed.
+A pynixd that nixkube installs does not sign by default
 (nixidae/nixidae#2098).
 [The parts in the cluster](https://nixidae.org/nixkube/architecture/cluster.html)
 shows the settings.

@@ -137,6 +137,8 @@ class _GitOpsEknConfig(BaseModel):
     #: `ekn.assertCached`. Empty is off, and is also what an easykubenix
     #: older than the option gives.
     assert_cached: list[str] = Field(default_factory=list, alias="assertCached")
+    #: `ekn.assertCachedKeys`. Empty checks no signature.
+    assert_cached_keys: list[str] = Field(default_factory=list, alias="assertCachedKeys")
 
 
 class _GitOpsManifestsConfig(BaseModel):
@@ -839,6 +841,9 @@ async def _gitops_manifests(root: nix.Value | None, proxy: nix.Value) -> GitOpsM
     pushes (#1130)."""
     ekn_opts = proxy.attr("ekn")
     assert_cached = await ekn_opts.attr("assertCached").to_python() if await ekn_opts.has_attr("assertCached") else []
+    assert_cached_keys = (
+        await ekn_opts.attr("assertCachedKeys").to_python() if await ekn_opts.has_attr("assertCachedKeys") else []
+    )
 
     gitops_proxy = proxy.attr("deployment")
     # A root's tofu units are the root's, not the cluster's.
@@ -872,7 +877,7 @@ async def _gitops_manifests(root: nix.Value | None, proxy: nix.Value) -> GitOpsM
                     "sourceBranch": source_branch,
                     "tofuUnits": tofu_units,
                 },
-                "ekn": {"assertCached": assert_cached},
+                "ekn": {"assertCached": assert_cached, "assertCachedKeys": assert_cached_keys},
             },
         }
     )

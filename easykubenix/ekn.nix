@@ -472,8 +472,7 @@ in
         holds and that no one of these keys signed. A content-addressed
         path needs no signature, as on a node. Empty checks no signature.
 
-        `ekn kubeapply` makes this check. `ekn commit` and `ekn deploy` do
-        not check signatures.
+        `ekn kubeapply`, `ekn commit` and `ekn deploy` make this check.
 
         **A node refuses an unsigned substitute**, and a path the cache
         already holds is never sent again by `nix copy`, so a later push
@@ -481,7 +480,7 @@ in
         no signature, the apply passed, and no node could mount the new
         environment.
 
-        `ekn kubeapply` gets such a path signed first. It sends the path
+        `ekn kubeapply` alone gets such a path signed first. It sends the path
         again from this machine's store to the substituter that holds it,
         and pynixd with `sign_added_paths` signs an admin's add whose NAR
         hash and references match what it holds. Then the check asks again,

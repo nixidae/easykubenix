@@ -6,7 +6,7 @@ directory by default. None moves a ref until every check before it passed.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import anyio
@@ -30,6 +30,8 @@ from ekn.tofu import TofuError, file_groups as tofu_file_groups
 from ekn.validation import validate, validate_instance
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ekn.eval import GitOpsManifestsResult, Instance
     from ekn.git import PreparedCommits
 
@@ -51,6 +53,8 @@ class GitOpsFiles:
     files: list[tuple[str, str]]
     #: `ekn.assertCached`: the substituters a node carries. Empty is off.
     assert_cached: list[str]
+    #: `ekn.assertCachedKeys`: the public keys a node trusts. Empty checks no signature.
+    assert_cached_keys: list[str] = field(default_factory=list)
 
 
 def gitops_files(result: GitOpsManifestsResult, *, skip_crds: bool = False) -> GitOpsFiles:
@@ -67,7 +71,8 @@ def gitops_files(result: GitOpsManifestsResult, *, skip_crds: bool = False) -> G
         # Kubernetes object and still has something to commit.
         raise ReleaseError("nothing to commit: no routed Kubernetes objects and no tf units")
     deploy_branch, source_branch = gitops_branches(result)
-    return GitOpsFiles(deploy_branch, source_branch, files, result.config.ekn.assert_cached)
+    ekn = result.config.ekn
+    return GitOpsFiles(deploy_branch, source_branch, files, ekn.assert_cached, ekn.assert_cached_keys)
 
 
 async def resolve(instance: Instance, *, skip_crds: bool = False) -> GitOpsFiles:
@@ -75,8 +80,10 @@ async def resolve(instance: Instance, *, skip_crds: bool = False) -> GitOpsFiles
     return gitops_files(await evaluate_gitops_manifests(instance), skip_crds=skip_crds)
 
 
-async def assert_committed_fetchable(files: list[tuple[str, str]], substituters: list[str]) -> None:
-    """Refuse to move a branch naming a store path no node can fetch.
+async def assert_committed_fetchable(
+    files: list[tuple[str, str]], substituters: list[str], trusted_keys: Sequence[str] = ()
+) -> None:
+    """Refuse to move a branch naming a store path no node can fetch, or accept.
 
     **The render being deployed, not the one CI built.** CI proves its own
     render is fetchable; nothing proved this one was, and the two differ the
@@ -89,7 +96,9 @@ async def assert_committed_fetchable(files: list[tuple[str, str]], substituters:
 
     The substituters come from the render (`ekn.assertCached`), never from
     this machine: a workstation holding the path in its own store would pass
-    a check the cluster still fails. Empty is off.
+    a check the cluster still fails. Empty is off. *trusted_keys*
+    (`ekn.assertCachedKeys`) also refuses a held path that none of them
+    signed. This check signs nothing.
     """
     if not substituters:
         return
@@ -100,7 +109,7 @@ async def assert_committed_fetchable(files: list[tuple[str, str]], substituters:
         return
     with timed_stage("commit: assert every committed store path is fetchable"):
         try:
-            await storecheck.assert_fetchable(paths, substituters=substituters)
+            await storecheck.assert_fetchable(paths, substituters=substituters, trusted_keys=trusted_keys)
         except (storecheck.StorePathsUnavailableError, storecheck.NoSubstitutersError) as exc:
             raise ReleaseError(str(exc)) from exc
 
@@ -190,7 +199,7 @@ async def commit(
 ) -> None:
     """Write *instance*'s manifests to its GitOps branches, once every committed store path is fetchable."""
     release = await resolve(instance)
-    await assert_committed_fetchable(release.files, release.assert_cached)
+    await assert_committed_fetchable(release.files, release.assert_cached, release.assert_cached_keys)
     await finalize(release, message or default_message(instance.attr_path, repo), push=push, remote=remote, repo=repo)
 
 
@@ -246,7 +255,7 @@ async def deploy(
         with timed_stage("deploy: cache-push (total, incl. network copy)"):
             await cachepush.push_cache_config(evaluation.cache, allow_failure=options.cache_allow_failure)
     # After the push, so a path this run just published counts.
-    await assert_committed_fetchable(release.files, release.assert_cached)
+    await assert_committed_fetchable(release.files, release.assert_cached, release.assert_cached_keys)
     with timed_stage("deploy: commit (total, incl. git push)"):
         await finalize(release, message, prepared, push=options.push, remote=options.remote, repo=repo)
 

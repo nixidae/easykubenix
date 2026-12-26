@@ -18,7 +18,8 @@ from typing import Any, Protocol
 
 import pytest
 
-from ekn import storecheck
+from ekn import release, storecheck
+from ekn.eval import DeployEvaluation, GitOpsManifestsResult, Instance
 from ekn.release import ReleaseError, assert_committed_fetchable
 
 _FILES = [
@@ -34,10 +35,12 @@ class _Recorder:
 
     def __init__(self, raises: Exception | None = None) -> None:
         self.calls: list[tuple[set[str], list[str]]] = []
+        self.trusted_keys: list[list[str]] = []
         self.raises = raises
 
-    async def __call__(self, roots: set[str], *, substituters: Any, **_kwargs: Any) -> None:
+    async def __call__(self, roots: set[str], *, substituters: Any, trusted_keys: Any = (), **_kwargs: Any) -> None:
         self.calls.append((roots, list(substituters)))
+        self.trusted_keys.append(list(trusted_keys))
         if self.raises is not None:
             raise self.raises
 
@@ -79,6 +82,57 @@ class TestWhatItAsksAbout:
         await assert_committed_fetchable(files, ["https://cache.example"])
 
         assert rec.calls[0][0] == {tf_path.removeprefix("/nix/store/")}
+
+
+class TestTheKeysTheNodesTrust:
+    """`ekn.assertCachedKeys` reaches the check from the evaluation, as `ekn.assertCached` does."""
+
+    _KEY = "nix-cache-1:7gm/+1Uow9GYSpeBl7MLooPKdWVbuciAaWgsHUgAXoQ="
+
+    def _evaluated(self) -> GitOpsManifestsResult:
+        config_map = {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": "c", "namespace": "default"},
+            "data": {"env": _NODE_ENV},
+        }
+        return GitOpsManifestsResult.model_validate(
+            {
+                "config": {
+                    "kubernetes": {"deploymentUnits": {"app": {"target": {"path": "app"}, "objects": [config_map]}}},
+                    "deployment": {"deployBranch": "deploy"},
+                    "ekn": {"assertCached": ["https://cache.example"], "assertCachedKeys": [self._KEY]},
+                }
+            }
+        )
+
+    async def test_commit_refuses_an_unsigned_path(
+        self, recorder: InstallRecorder, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rec = recorder(storecheck.StorePathsUnsignedError("no signature"))
+
+        async def evaluate(_instance: Instance) -> GitOpsManifestsResult:
+            return self._evaluated()
+
+        monkeypatch.setattr(release, "evaluate_gitops_manifests", evaluate)
+
+        with pytest.raises(ReleaseError, match="no signature"):
+            await release.commit(Instance(file="."), message="test")
+        assert rec.trusted_keys == [[self._KEY]]
+
+    async def test_deploy_refuses_an_unsigned_path(
+        self, recorder: InstallRecorder, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rec = recorder(storecheck.StorePathsUnsignedError("no signature"))
+
+        async def evaluate(_instance: Instance, **_kwargs: bool) -> DeployEvaluation:
+            return DeployEvaluation(gitops=self._evaluated(), validation=None, tofu_units=None, cache=None)
+
+        monkeypatch.setattr(release, "evaluate_deploy_config", evaluate)
+
+        with pytest.raises(ReleaseError, match="no signature"):
+            await release.deploy(Instance(file="."), release.DeployOptions(verify=False, message="test"))
+        assert rec.trusted_keys == [[self._KEY]]
 
 
 class TestWhenItDoesNothing:
