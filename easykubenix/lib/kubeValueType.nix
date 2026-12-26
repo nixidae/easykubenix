@@ -1,3 +1,9 @@
+/**
+  An option type for JSON values that also accepts the markers of `lib`.
+
+  Use it in place of `(pkgs.formats.json { }).type`. It returns plain lists
+  and attribute sets. An attribute set with no marker is never a list.
+*/
 { lib }:
 let
   inherit (lib)

@@ -122,16 +122,25 @@ self: lib: rec {
     else
       false;
 
-  # Mark an attribute set as a named list.
-  # A named list is a short form to override a Kubernetes list field by name.
-  # Each element of such a field has a `name`.
-  # The attribute name becomes the `name` of the element.
-  # Each value in the input attribute set must also be an attribute set.
-  #
   # The values are not checked here: that would make the marker strict in
   # every entry. Resolution refuses a value that is not an attribute set.
   # Measured on nixlab3: a CNPG `env` entry that compared a store-path string
   # to null instantiated postgresql's closure just to read an object's names.
+  /**
+    Change entries of a Kubernetes list by their `name`.
+
+    The attribute name is the `name` of the entry. Each value is an attribute
+    set, which merges with the entry. An entry keeps its position in the list,
+    and a name that the list does not have adds an entry at the end.
+
+    # Example
+
+    ```nix
+    spec.containers = lib.mkNamedList {
+      main.image = lib.mkForce "my-registry/main:1.2.3";
+    };
+    ```
+  */
   mkNamedList =
     attrs:
     if !lib.isAttrs attrs then
@@ -139,35 +148,43 @@ self: lib: rec {
     else
       attrs // { _type = namedListType; };
 
-  # Mark a value as carried whole, never walked.
+  # `kubeValueType` walks every leaf of an ordinary value through nixpkgs'
+  # merge machinery: 39 dashboards cost 0.740s typed and 0.158s carried.
   #
-  # For a value that is large, opaque and that **nobody merges field by
-  # field**: a CustomResourceDefinition's OpenAPI schema, a Grafana
-  # dashboard, an imported blob. `kubeValueType` walks every leaf of an
-  # ordinary value through nixpkgs' merge machinery, and for these that work
-  # buys nothing -- 39 dashboards cost 0.740s typed and 0.158s carried.
-  #
-  # **Set once.** Nothing looks inside, so nothing can merge two of them, and
-  # the branch says so rather than picking one. That is the whole difference
-  # from `lib.types.anything`, which measures the same here and silently
-  # deep-merges a second definition -- invisible until the day someone sets
-  # the value twice.
+  # `lib.types.anything` measures the same here, and silently deep-merges a
+  # second definition. This one refuses it.
+  /**
+    Carry a value whole: the type does not look inside it.
+
+    Use it for a large value that nobody merges field by field, such as a
+    Grafana dashboard or the OpenAPI schema of a CustomResourceDefinition.
+    Two definitions of such a value stop the evaluation. A marker or a
+    `lib.mkForce` inside the value reaches the manifest as it is.
+  */
   mkUntyped = content: {
     _type = untypedType;
     inherit content;
   };
 
-  # Mark an attribute set as a numbered list.
-  # A numbered list is a short form to override a list field by index.
-  # It keeps the order of the elements.
-  # All keys must be integer strings, for example "0", "5" or "100".
-  # Thus a sort of the keys by number gives the list again, with no data loss.
   # A leading zero passes the check here and fails in the merge
   # (nixidae/nixidae#2118).
-  #
-  # `mkNumberedList` does not require attribute-set values, but `mkNamedList`
-  # does. An index is also correct for a scalar value. This lets you override
-  # `args` and `command`, for example `mkNumberedList { "1" = "--flag"; }`.
+  /**
+    Change elements of a list by their index, which starts at 0.
+
+    Each key is the index as a string, with no leading zero. A value can be of
+    any type, so this also works for `args` and `command`. The list keeps its
+    order.
+
+    An index is not the identity of an element. When the other definition gets
+    a new element at the front, the change goes to a different element. For a
+    list of strings, `mkReplaceList` is safer.
+
+    # Example
+
+    ```nix
+    command = lib.mkNumberedList { "1" = lib.mkForce "--verbose"; };
+    ```
+  */
   mkNumberedList =
     attrs:
     if !lib.isAttrs attrs then
@@ -183,30 +200,9 @@ self: lib: rec {
       else
         attrs // { _type = numberedListType; };
 
-  # Mark an attribute set as a list of replacements, keyed by the start of the
-  # element each one replaces.
-  #
-  # A short form to override a list whose elements have neither a `name` nor a
-  # stable index. A container's `args` is the case: the elements are bare
-  # strings, and a chart bump adds a flag in front of the one you patch.
-  #
-  #     args = lib.mkReplaceList { "--metrics-addr=" = "--metrics-addr=:8443"; };
-  #
-  # The key matches an element by prefix, and the value takes the whole
-  # element. An exact element is a prefix of itself, so an exact key works too.
-  # Every other element and every position stay as the plain list definitions
-  # wrote them.
-  #
-  # A key that matches no element is an error, and so is a key that matches
-  # more than one. That is the property `mkNumberedList` cannot give: an index
-  # is not the identity of a flag, so a list that grows an entry at the front
-  # moves the override onto its neighbour and still renders.
-  #
-  # The input is an attribute set, and only that. `lib.mkMerge` is the list
-  # form: it gives the option one definition per member, which is what the
-  # merge already takes. A list argument here would merge by concatenation
-  # instead of by key, and thus lose the conflict two modules get today when
-  # they replace one element with two different values.
+  # The input is an attribute set, and only that. A list argument would merge
+  # by concatenation instead of by key, and thus lose the conflict two modules
+  # get when they replace one element with two different values.
   #
   # **Sugar over `mkReplaceWhere`, and deliberately not a call to it.** The
   # two share one marker and one merge, where a key with no predicate takes
@@ -214,6 +210,19 @@ self: lib: rec {
   # instead would give every key a `_where`, and two modules replacing one
   # flag would then collide on the predicate before the module system ever
   # compared their values -- losing the conflict message that names the key.
+  /**
+    Replace elements of a list of strings, each one found by how it starts.
+
+    The key is the start of the element, and the value takes the place of the
+    whole element. All other elements keep their text and position. A key that
+    matches no element, or more than one, stops the evaluation.
+
+    # Example
+
+    ```nix
+    args = lib.mkReplaceList { "--metrics-addr=" = "--metrics-addr=:8443"; };
+    ```
+  */
   mkReplaceList =
     attrs:
     if !lib.isAttrs attrs then
@@ -233,47 +242,37 @@ self: lib: rec {
   # removes before it merges anything. See kubeValueType.nix.
   replaceWhereKey = "_where";
 
-  # Mark an attribute set as a list of replacements, each one addressed by a
-  # predicate over the element it replaces.
+  # The matched element joins the merge as a default, leaf by leaf, at
+  # priority 1500. So `mkDefault` on the body (1000) still beats it, and only
+  # a body that is itself `mkOptionDefault` does not.
   #
-  # `where` runs against each element of the list the other definitions give,
-  # and must pick exactly one of them:
-  #
-  #     tolerations = lib.mkReplaceWhere {
-  #       control-plane = {
-  #         where = toleration: (toleration.key or null) == "node-role.kubernetes.io/control-plane";
-  #         value.effect = "NoExecute";
-  #       };
-  #     };
-  #
-  # Every other toleration the chart rendered keeps its place and its fields,
-  # and so does every field of the one this picks.
-  #
-  # The attribute name is a label. It names the replacement in an error, and
-  # it is what two definitions of the same replacement merge on. It is not
-  # matched against anything, unlike `mkReplaceList`'s key.
-  #
-  # **`value` merges over the element it matched, and does not simply take its
-  # place.** The element joins the merge as a default, leaf by leaf, so:
-  #
-  #   * a `value` naming three fields of a four-field object leaves the fourth
-  #     alone, the way an `mkNamedList` entry does;
-  #   * a field the element already sets is overridden, with no `mkForce` --
-  #     the element is a default, and that is the whole point of the marker;
-  #   * `value = mkForce { ... }` drops the element and takes its place whole.
-  #     **That loses every field the body does not name**, which is what makes
-  #     it the wholesale form and also the way to lose a field by accident;
-  #   * a `value` of a string replaces the string, because a string is one
-  #     leaf and the body outranks the default under it.
-  #
-  # `mkDefault` on the body still beats the element: 1000 is stronger than the
-  # element's 1500. The rule is that the body wins unless the body is itself
-  # `mkOptionDefault`.
-  #
-  # This is the general form. `mkReplaceList` is the short one for the common
-  # case, and the two share this marker and one merge: an entry with no
-  # predicate takes the prefix matcher built from its key. Both may appear on
-  # one field, with distinct labels.
+  # `mkReplaceList` is the short form. The two share this marker and one
+  # merge: an entry with no predicate takes the prefix matcher built from its
+  # key. Both may appear on one field, with distinct labels.
+  /**
+    Change elements of a list, each one found by a function.
+
+    Each entry has a `where` and a `value`. `where` gets an element and must
+    be true for exactly one of them. `value` merges over that element: a field
+    in `value` wins, and a field that only the element has stays. With
+    `value = lib.mkForce { ... }`, the element goes away and only the fields of
+    `value` stay.
+
+    The attribute name is a label. It names the entry in an error message, and
+    two modules that use one label change one entry. One of them gives
+    `where`, and the other can leave it out.
+
+    # Example
+
+    ```nix
+    tolerations = lib.mkReplaceWhere {
+      control-plane = {
+        where = toleration: (toleration.key or null) == "node-role.kubernetes.io/control-plane";
+        value.effect = "NoExecute";
+      };
+    };
+    ```
+  */
   mkReplaceWhere =
     attrs:
     if !lib.isAttrs attrs then
@@ -310,12 +309,22 @@ self: lib: rec {
           ${replaceWhereKey} = lib.mapAttrs (_: entry: entry.where or null) attrs;
         };
 
-  # Recursively traverses a data structure, applying a transformer function to each node.
-  # The traversal is pre-order (top-down), meaning a node is transformed *before* its children.
-  # The transformer function receives two arguments:
-  #   1. `path`: A list of strings representing the attribute path to the current node.
-  #   2. `value`: The value of the current node.
-  # This allows for context-aware transformations based on a node's location.
+  /**
+    Apply a function to each node of a value, from the top down.
+
+    The function gets the path of the node, as a list of strings, and its
+    value. The walk continues into what the function returns. An element of a
+    list has its index as the last part of the path.
+
+    # Example
+
+    ```nix
+    lib.walkWithPath (
+      path: value:
+      if lib.isString value then lib.replaceStrings [ "docker.io/" ] [ "registry.example.com/" ] value else value
+    ) object
+    ```
+  */
   walkWithPath =
     transformer:
     let
@@ -397,6 +406,9 @@ self: lib: rec {
       else
         value;
 
-  # md5 hash an attrset, useful to trigger rollouts by hashing ConfigMaps.
+  /**
+    The MD5 hash of a value, for an annotation that restarts the pods when a
+    ConfigMap changes.
+  */
   hashAttrs = attrs: builtins.hashString "md5" (builtins.toJSON attrs);
 }

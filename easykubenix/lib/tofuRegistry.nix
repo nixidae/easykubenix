@@ -1,22 +1,45 @@
-# The OpenTofu registry as a Nix attrset of provider derivations.
-#
 # Adapted from hetzkube's `tf/registry.nix` (lillecarl), which is where this
 # approach was worked out.
 #
 # nixpkgs' `terraform-providers` is a curated subset: 169 providers, one
-# version each, built from Go source against hashes a human updates. That is
-# enough to pin *what nixpkgs packages* and nothing else. This reads the
-# registry's own index instead -- `providers/<shard>/<owner>/<repo>.json`,
-# more than 4000 of them -- where every version of every provider names a prebuilt
-# download and its shasum.
-#
-# So the pin moves from "whatever nixpkgs chose" to "the registry revision the
+# version each, built from Go source against hashes a human updates. This
+# reads the registry's own index -- `providers/<shard>/<owner>/<repo>.json`,
+# more than 4000 of them -- where every version of every provider names a
+# prebuilt download and its shasum. So the pin is "the registry revision the
 # root flake.lock names, plus a per-file shasum".
 #
 # Laziness is what makes the size bearable. The tree is ~580M and the fold
 # below walks every file, but `importJSON` is only forced for a provider
 # somebody actually reads: reaching one provider's latest version costs about
 # a second, and a configuration that names none costs nothing at all.
+/**
+  The providers of the OpenTofu registry, as
+  `tofuRegistry.<owner>.<name>.<version>`.
+
+  Each version is a derivation with the binary that the registry serves for
+  the platform. It is an argument of each `tf` module.
+
+  `latest`
+  : The newest version that is not a prerelease.
+
+  `latestWhere`
+  : The newest version for which a function of the version is true. It never
+    gives a prerelease.
+
+  `selectVersions`
+  : All versions for which a function of the version is true, prereleases
+    included, as an attribute set.
+
+  # Example
+
+  ```nix
+  tofu.providers = _: [
+    tofuRegistry.hashicorp.kubernetes.latest
+    (tofuRegistry.keycloak.keycloak.latestWhere (v: lib.versionOlder v "6.0.0"))
+    tofuRegistry.siderolabs.talos."0.12.0-beta.0"
+  ];
+  ```
+*/
 {
   pkgs,
   lib,

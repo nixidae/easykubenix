@@ -1,31 +1,51 @@
-# Run a Nix transform at build time, and read its result back as a value.
-#
-#   ekn.lib.nixTransform {
-#     name = "cilium-dashboard";
-#     src = ./dashboard.json;
-#     args = { inherit absentMetrics; };
-#     transformer = # nix
-#       ''
-#         { lib, value, args }:
-#         value // {
-#           panels = builtins.filter (p: !(builtins.elem p.metric args.absentMetrics))
-#             (value.panels or [ ]);
-#         }
-#       '';
-#   }
-#
-# `transformer` also takes a list, applied left to right in the one
-# evaluation. A transform that declares no `args` is called without it.
-#
-# The transform is Nix source, not a Nix function: it is written to a file
-# and a sandboxed evaluator imports it. So a value can be carried whole
-# through `mkUntyped` -- which nothing walks, and therefore nothing can
-# transform -- and still be transformed, once, in a derivation the store
-# caches. The evaluator that renders the cluster only reads the JSON.
-#
-# The sandboxed evaluator runs against `dummy://`. It can read files and
-# evaluate. It cannot realise a derivation. So a transform, and anything
-# shipped to it, must be plain value manipulation.
+# The transform is written to a file and a sandboxed evaluator imports it.
+# That evaluator runs against `dummy://`: it reads files and evaluates, and
+# cannot realise a derivation.
+/**
+  Change a large value with a Nix function that runs in a build.
+
+  The store keeps the result, so the evaluation of the cluster reads only
+  the finished JSON. Use it for a value that `lib.mkUntyped` carries.
+
+  The function is Nix source in a string, and it runs in a sandbox. It can
+  use `lib`, with the easykubenix functions, but it cannot build a
+  derivation. `mkNamedList` and `mkNumberedList` become lists in the result.
+  Other markers stop the build.
+
+  # Inputs
+
+  `name`
+  : The name of the value. Each error message from the function shows this
+    name.
+
+  `src`
+  : A JSON file. For a value in Nix, use
+    `pkgs.writeText "x.json" (builtins.toJSON value)`.
+
+  `transformer`
+  : The source of a function `{ lib, value, args }: ...`, or a list of them,
+    applied in order. A function that does not use `args` can leave it out.
+
+  `args` (default `{ }`)
+  : Data for the function. Do not put it into the source text: a list in JSON
+    has commas, and a list in Nix has none.
+
+  # Example
+
+  ```nix
+  ekn.lib.nixTransform {
+    name = "cilium-dashboard";
+    src = ./dashboard.json;
+    args = { inherit absentMetrics; };
+    transformer = ''
+      { lib, value, args }:
+      value // {
+        panels = builtins.filter (panel: !(builtins.elem panel.metric args.absentMetrics)) value.panels;
+      }
+    '';
+  }
+  ```
+*/
 {
   lib,
   pkgs,

@@ -1,27 +1,17 @@
-# Serialise a JSON-ish Nix value to YAML text.
+# `ekn` registers the primop (`register_yaml_primops` in
+# ekn/src/ekn/nixyaml.py). Without it, this runs ekn's hidden `_jsonToYAML`
+# command, which calls the same `ekn.nixyaml.to_yaml`, so both paths give the
+# same bytes.
 #
-# Prefers the `toYAML` primop to serialise in-process. `ekn` registers it with
-# the other YAML primops (`register_yaml_primops` in ekn/src/ekn/nixyaml.py),
-# so it is present only when `ekn` evaluates. Falls back to shelling out to
-# ekn's own hidden `_jsonToYAML` CLI subcommand (plain `nix build`/`nix eval`,
-# no primops registered) -- which reuses `ekn.nixyaml.to_yaml`, the exact
-# same code the primop calls, just out-of-process, so both paths are
-# byte-for-byte identical.
-#
-# The write-direction mirror of lib/parseYamlStream.nix. Without it, any
-# consumer calling `builtins.toYAML` directly cannot be evaluated by stock Nix
-# *at all* -- evaluation dies with `attribute 'toYAML' missing`, not merely
-# slower or less accurate.
-#
-# Drop-in for `builtins.toYAML`: takes the value positionally and returns a
-# string, so call sites only change the prefix.
-#
-# Caveat: on the fallback path the value round-trips through
-# `builtins.toJSON`, so it must be JSON-representable, and any string context
-# is materialised into the derivation's input file rather than carried through
-# to the returned string. The primop path has no such round trip. Values here
-# are ordinary config data (see the opensearch securityconfig Secrets), so
-# this has no practical effect, but it is a real difference between the paths.
+# On the fallback path the value round-trips through `builtins.toJSON`, so it
+# must be JSON-representable, and any string context is materialised into the
+# derivation's input file rather than carried through to the returned string.
+/**
+  Write a value as YAML text, as `builtins.toYAML` does.
+
+  `builtins.toYAML` exists only when `ekn` evaluates. This function works
+  with each Nix.
+*/
 {
   lib,
   pkgs,

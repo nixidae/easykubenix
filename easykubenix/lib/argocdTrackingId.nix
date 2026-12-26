@@ -1,35 +1,41 @@
-# Build ArgoCD's `argocd.argoproj.io/tracking-id` annotation value for an
-# object, as a function suitable for a `deployment.units.<name>.annotations`
-# entry.
+# argo-cd's util/argo/resource_tracking.go, `BuildAppInstanceValue`. ArgoCD
+# records a cluster-scoped object under the destination namespace. In
+# easykubenix such an object is declared under `none`, and it is the one case
+# that never gets a `metadata.namespace`.
 #
-# ArgoCD decides whether an object belongs to an Application from a tracking
-# label or annotation, selected by `application.resourceTrackingMethod` in
-# `argocd-cm`. Since ArgoCD 3.0 the default is `annotation`, and unlike the
-# label -- which is just the Application name -- the annotation encodes the
-# object's own identity:
-#
-#     <app name>:<group>/<kind>:<namespace>/<name>
-#
-# (argo-cd's util/argo/resource_tracking.go, `BuildAppInstanceValue`.)
-#
-# So it cannot be a constant, which is why this exists: a bootstrap target
-# stamping one literal string onto every object would be wrong on all but one
-# of them. And wrong here fails *silently* -- ArgoCD treats an annotation that
-# does not refer to the object carrying it as belonging to something else
-# entirely, so the object neither affects sync status nor is ever pruned. That
-# is worse than no annotation at all, and it is exactly the orphaning this is
-# meant to prevent.
-#
-# `namespace` is the Application's `spec.destination.namespace`. It is the
-# fallback for cluster-scoped objects, which ArgoCD records under the
-# destination namespace rather than under none -- and in easykubenix a
-# cluster-scoped object is one declared under the `none` namespace, which is
-# the one case that never gets a `metadata.namespace`.
-#
-# Constructing these by hand is, in ArgoCD's own words, "not an officially
-# supported feature" -- their recommendation is to let ArgoCD manage resources
-# via GitOps. That is precisely what a bootstrap target cannot do for the
-# objects that make GitOps possible in the first place.
+# ArgoCD calls constructing these by hand "not an officially supported
+# feature", and recommends to let ArgoCD manage resources via GitOps. A
+# bootstrap target cannot do that for the objects that make GitOps possible.
+/**
+  The value of the `argocd.argoproj.io/tracking-id` annotation of an object.
+
+  ArgoCD uses this annotation to know which Application owns an object. The
+  value holds the identity of the object:
+  `<application>:<group>/<kind>:<namespace>/<name>`. So each object needs its
+  own value, and a wrong one gives no error: ArgoCD then ignores the object.
+
+  The result is `null` for a CustomResourceDefinition, because ArgoCD puts no
+  such annotation on one.
+
+  # Inputs
+
+  `app`
+  : The name of the ArgoCD Application that owns the object.
+
+  `namespace`
+  : The `spec.destination.namespace` of the Application. An object with no
+    namespace gets this one in the value.
+
+  # Example
+
+  ```nix
+  gitOps.targets.bootstrap.annotations."argocd.argoproj.io/tracking-id" =
+    ekn.lib.argocdTrackingId {
+      app = "argocd";
+      namespace = "argocd";
+    };
+  ```
+*/
 { lib }:
 {
   # ArgoCD Application name that should own the object.

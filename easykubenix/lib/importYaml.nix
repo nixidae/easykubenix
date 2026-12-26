@@ -1,20 +1,41 @@
-# Turn a YAML document stream into easykubenix configuration.
-#
-# This is the primitive both import paths are built on. It returns a config
-# fragment, so a caller places it with `lib.mkMerge` (or by returning it from a
-# module) rather than going through an option:
-#
-#   config = lib.mkMerge [
-#     (ekn.lib.importYaml { src = ./manifests.yaml; })
-#     { ... }
-#   ];
-#
-# A function rather than only a module option, because a component constructor
-# has the real fixpoint in scope and wants a value, not an option to write into
-# and read back. `importyaml.nix` and `helm.nix` are thin wrappers over this
-# one, so the two paths cannot drift apart again -- they had byte-identical
-# `kubernetes.apiMappings` blocks and near-identical downstreams before this
-# existed, which is how one gained a hook the other lacked.
+# A function rather than only a module option, because a component
+# constructor has the real fixpoint in scope and wants a value, not an
+# option to write into and read back. `importyaml.nix` and `helm.nix` are
+# thin wrappers over this one, so the two paths cannot drift apart.
+/**
+  Read a stream of YAML documents as configuration, to put into a module
+  with `lib.mkMerge`.
+
+  `importyaml` does the same through options. A CustomResourceDefinition in
+  the stream also gives easykubenix the `apiVersion` of its kind.
+
+  # Inputs
+
+  `src`
+  : The file with the YAML documents, as a derivation or a path. Use
+    `pkgs.fetchurl` for a file on the network.
+
+  `transformers` (default `[ ]`)
+  : Functions that get the list of all objects and return a new one, applied
+    in order. They run before all other steps, so this is where to give an
+    object a namespace. They also see the CustomResourceDefinitions. Change
+    plain values here: a marker such as `mkNamedList` replaces the value that
+    it was to change.
+
+  `crdSplit` (default `true`)
+  : Put the CustomResourceDefinitions in `kubernetes.crds`, which is much
+    faster. Generators, `kubernetes.transformers` and filters do not see them
+    there. Set `false` when one of those must change a
+    CustomResourceDefinition.
+
+  # Example
+
+  ```nix
+  config = lib.mkMerge [
+    (ekn.lib.importYaml { src = ./manifests.yaml; })
+  ];
+  ```
+*/
 {
   lib,
   parseYAMLStream,

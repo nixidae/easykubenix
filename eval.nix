@@ -326,10 +326,10 @@ let
     # by construction (module function-arg vs. object attrset field vs.
     # outer let-binding), but worth this note so nobody conflates them.
     ekn = {
-      # Recursively wrap every leaf of an attrset in `lib.mkDefault`,
-      # so a module's baked-in option value (e.g. a Helm chart's
-      # `values`) stays overridable leaf-by-leaf instead of a caller's
-      # single definition replacing the whole thing.
+      /**
+        Put `lib.mkDefault` on each leaf of an attribute set, so that a user of
+        the module can change one leaf and keep the others.
+      */
       mkDefaults = lib.mapAttrsRecursive (_: v: lib.mkDefault v);
       # Reference an environment variable that `ekn` substitutes at apply
       # time, for a bootstrap credential the cluster cannot invent:
@@ -361,12 +361,22 @@ let
         # the option nor the Nix string that produced it. A shell script or a
         # Kubernetes downward-API value is the usual victim.
         tf = {
+          /**
+            An OpenTofu expression: `ref "aws_s3_bucket.state.id"` is
+            `"${aws_s3_bucket.state.id}"` in the configuration.
+          */
           ref = expression: "\${${expression}}";
+          /**
+            Text that OpenTofu must not read as an expression, such as a shell script
+            with a `${` in it. Without it, OpenTofu fails with an unknown variable.
+          */
           escape = lib.replaceStrings [ "\${" ] [ "$\${" ];
-          # The annotation that says an object ships `tf` units, by name and
-          # comma-separated: an object that hands a unit's `configFile` to
-          # something that runs it. `ekn kubeapply` checks each named unit's
-          # config.tf.json before applying the object.
+          /**
+            The annotation for an object that hands the `configFile` of `tf` units to
+            another program. Its value is the names of the units, with commas between
+            them. `ekn kubeapply` checks the configuration of each named unit before it
+            applies the object.
+          */
           unitsAnnotation = "ekn.dev/tofu-units";
         };
         # ArgoCD's per-object `argocd.argoproj.io/tracking-id` value, for a

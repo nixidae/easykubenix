@@ -9,32 +9,48 @@ let
 
   isIfExists = value: lib.isAttrs value && (value._type or null) == markerType;
 
-  # Contribute `content` to this key only if the key already exists.
-  #
-  # "Exists" means one ordinary definition for that exact key survives the
-  # normal module conditions. An `mkIf false` definition is not one. A
-  # definition made only by other `mkIfExists` markers is not one either.
-  #
-  # Put a priority inside the content, not around the marker. Write
-  # `mkIfExists { replicas = lib.mkForce 3; }`, never
-  # `lib.mkForce (mkIfExists { ... })`. The type refuses the second form; see
-  # `hasOverriddenMarker` and the throw in `mergeEntry` for what it would
-  # otherwise do.
+  /**
+    Give a value to a key only when another module defines that key.
+
+    Use it to change an object that you do not own: when the chart stops
+    shipping the object, the change goes away too, and no half object stays. A
+    definition under a false `lib.mkIf`, or under another `mkIfExists`, does
+    not count.
+
+    Put a priority inside the value. `lib.mkForce (lib.mkIfExists { ... })`
+    stops the evaluation.
+
+    # Example
+
+    ```nix
+    kubernetes.objects.monitoring.Deployment.grafana = lib.mkIfExists {
+      spec.replicas = lib.mkForce 3;
+    };
+    ```
+  */
   mkIfExists = content: {
     _type = markerType;
     inherit content;
   };
 
-  # The path form. `mkIfExistsAtPath "namespace.Kind.name" value` expands into
-  # a conditional definition at every attribute boundary, so the namespace, the
-  # Kind and the object must each already exist.
-  #
-  # The list form `mkIfExistsAtPath [ "namespace" "Kind" "name" ] value` is the
-  # lossless one. Use it for a key that contains a dot.
-  #
-  # A string path is split on ".". It is not parsed. Quotes and backslashes are
-  # rejected rather than given a meaning, because a path parser here would be a
+  # The string is split on "." and not parsed: a path parser here would be a
   # second, worse copy of the module system's own attribute-path rules.
+  /**
+    `mkIfExists` at each level of a path: the namespace, the kind and the
+    object must all exist.
+
+    The path is a string with dots, or a list of strings. Use the list for a
+    name that has a dot in it. A string with a quote or a backslash stops the
+    evaluation.
+
+    # Example
+
+    ```nix
+    kubernetes.objects = lib.mkIfExistsAtPath "monitoring.Deployment.grafana" {
+      spec.replicas = lib.mkForce 3;
+    };
+    ```
+  */
   mkIfExistsAtPath =
     path: content:
     let
@@ -266,6 +282,11 @@ let
       nestedTypes.elemType = elemType;
     };
 
+  /**
+    The option type `lib.types.attrsOf`, which also accepts `mkIfExists`.
+
+    A key that only `mkIfExists` defines is not in the result.
+  */
   conditionalAttrsOf = elemType: conditionalAttrsWith { inherit elemType; };
 in
 {

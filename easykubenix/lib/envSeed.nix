@@ -25,6 +25,14 @@ let
   # rather than a literal sentinel reaching a cluster.
   isVariableName = name: name != "" && builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null;
 
+  /**
+    A reference to an environment variable that `ekn` reads when it applies
+    the object.
+
+    Nix never reads the variable, so the secret does not reach the Nix store.
+    The name has letters, digits and underscores, and does not start with a
+    digit. The object that holds the reference needs `ekn.envSeeded` around it.
+  */
   envSeed =
     variable:
     if !lib.isString variable then
@@ -81,21 +89,27 @@ let
 
   annotationPrefix = "ekn.dev/env-";
 
-  # Declare an object seeded, and record which variables it needs.
-  #
-  #   kubernetes.objects.argocd.Secret.repo-creds = ekn.envSeeded {
-  #     stringData.password = ekn.envSeed "ARGOCD_REPO_PASSWORD";
-  #     ...
-  #   };
-  #
   # This is the one deep walk in the design, and it runs only over the
-  # objects an author marks -- two, in the case this exists for. Everything
-  # downstream reads the annotations instead: `ekn.dev/env-0`, `ekn.dev/env-1`
-  # and so on, one per variable.
+  # objects an author marks. Everything downstream reads the annotations.
   #
   # Numbered keys rather than one packed value, so `kubectl get secret -o json
   # | grep ekn.dev/env-` answers "which live objects are seeded, and from
   # what" without parsing anything.
+  /**
+    Mark an object that holds `ekn.envSeed` references, so that `ekn` finds it
+    and puts the values in.
+
+    It adds one annotation for each variable: `ekn.dev/env-0`, `ekn.dev/env-1`
+    and so on. An object with no reference stops the evaluation.
+
+    # Example
+
+    ```nix
+    kubernetes.objects.argocd.Secret.repo-creds = ekn.envSeeded {
+      stringData.password = ekn.envSeed "ARGOCD_REPO_PASSWORD";
+    };
+    ```
+  */
   envSeeded =
     object:
     let
