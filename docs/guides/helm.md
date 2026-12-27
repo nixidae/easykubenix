@@ -8,7 +8,9 @@ value for:
 :language: nix
 ```
 
-A release with a `namespace` also creates that Namespace.
+A release with a `namespace` also creates that Namespace. Where a template sets no
+namespace, `helm install` uses the one of the release. easykubenix does not: the
+object gets none. Set its `metadata.namespace` with an entry in `transformers`.
 
 `fetchHelm` downloads the chart with a fixed hash. A chart in a Git repository
 works too: `chart` takes any directory. The evaluation runs `helm template` in a
