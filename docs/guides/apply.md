@@ -35,8 +35,18 @@ another cluster.
 Your kubeconfig can select the wrong cluster, and an apply there would
 succeed.
 
-Without the setting, the commands stop and print the line to add. A cluster
-that you build again has a new `uid`, so change the setting then.
+Without the setting, the commands stop with `refusing to act`, and print the line to add:
+
+```text
+refusing to act: environment 'demo' does not say which cluster it is for, and the
+kubeconfig points at 2f6c1f0e-....
+
+Add this to the configuration:
+
+    ekn.clusterUid = "2f6c1f0e-...";
+```
+
+A cluster that you build again has a new `uid`, so change the setting then.
 `--i-dont-know-which-cluster-this-is` runs without the setting. It does not
 override a wrong one.
 
@@ -87,6 +97,19 @@ that the cluster is not ready for. Two settings on an object help it:
 - `ekn.after` names objects that must exist first. Only `--converge` reads it.
 - `ekn.probe` describes a dry run that shows when an admission policy is
   active. Later groups wait for it.
+
+## Change a field that cannot change
+
+Kubernetes refuses a change of some fields, such as the `spec.template` of a Job or the
+`clusterIP` of a Service. The object must go, and come back with the new value. `ekn` does
+that only with your permission, because a delete can lose data:
+
+- `ekn kubeapply --converge --allow-recreate` permits it for every object of the apply.
+- The annotation `kappy.dev/recreate: "true"` permits it for one object, and
+  `kappy.dev/no-recreate` forbids it for one.
+
+Both need `--converge`: without it, the apply fails at such a change. `ekn` never
+does this to a PersistentVolumeClaim, a Secret, a Namespace or a CRD.
 
 (push-the-store-paths)=
 ## Push the store paths

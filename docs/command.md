@@ -6,6 +6,24 @@
 :prog: ekn
 ```
 
+## Call it from a program
+
+`ekn` has no public Python interface: the modules can change at any time. Run the command.
+The result goes to stdout, and messages and errors go to stderr:
+
+```python
+import subprocess
+
+yaml = subprocess.run(
+    ["ekn", "--file", "deployment.nix", "render"],
+    check=True,
+    stdout=subprocess.PIPE,
+    text=True,
+).stdout
+```
+
+Nix code needs no command: `config.kubernetes.generated` is the list of the objects.
+
 (debug-a-crash)=
 ## Debug a crash
 
