@@ -572,3 +572,49 @@ class TestEncryptedNonSecret:
         result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset())
 
         assert "+  key: updated" in result
+
+
+def _immutable(name: str) -> kr8s.ServerError:
+    # As the server answers it. The message holds the whole new template, the cause names the field.
+    message = 'Invalid value: {"env":"hunter2"}: field is immutable'
+    response = httpx.Response(
+        422,
+        request=httpx.Request("PATCH", "http://x/"),
+        json={
+            "reason": "Invalid",
+            "message": f'ConfigMap "{name}" is invalid: spec.template: {message}',
+            "details": {"causes": [{"reason": "FieldValueInvalid", "field": "spec.template", "message": message}]},
+        },
+    )
+    return kr8s.ServerError(f'ConfigMap "{name}" is invalid: spec.template: {message}', response=response)
+
+
+@pytest.mark.parametrize(
+    ("annotations", "expected"),
+    [
+        ({"kappy.dev/recreate": "true"}, "would be deleted and created again, changes spec.template"),
+        ({}, "the apply would fail, changes spec.template (immutable; pass --allow-recreate"),
+        (
+            {"kappy.dev/recreate": "true", "kappy.dev/no-recreate": ""},
+            "the apply would fail, changes spec.template (immutable, and this object carries kappy.dev/no-recreate",
+        ),
+    ],
+)
+async def test_an_immutable_change_is_reported_and_the_diff_goes_on(annotations: dict[str, str], expected: str) -> None:
+    refused = _config_map("a", {"key": "new"})
+    refused["metadata"]["annotations"] = annotations
+    other = _config_map("b", {"key": "new"})
+    api = FakeApi(
+        {
+            ("GET", "configmaps/a"): _config_map("a", {"key": "old"}),
+            ("PATCH", "configmaps/a"): _immutable("a"),
+            ("GET", "configmaps/b"): _config_map("b", {"key": "old"}),
+            ("PATCH", "configmaps/b"): other,
+        }
+    )
+
+    text = await cluster_diff([refused, other], api=api.as_api(), field_manager="ekn")
+
+    assert f"# default/ConfigMap/a: {expected}" in text
+    assert "+  key: new" in text
+    assert "hunter2" not in text

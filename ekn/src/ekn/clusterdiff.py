@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import kr8s
 import yaml
 from kappy.apply import build_object, ssa_apply
+from kappy.converge import Disposition, classify, diagnose, recreate_refusal
 
 from ekn import seeds
 
@@ -199,6 +200,19 @@ def _encrypted_note(label: str, kind: Any, live: Manifest | None, predicted: Man
     return ""
 
 
+def _immutable_note(label: str, spec: Manifest, exc: kr8s.ServerError) -> str:
+    """What an apply does with an object whose change the server refuses because a field is immutable.
+
+    It names the fields only: the server's message holds their values, and one may be a credential.
+    """
+    fields = ", ".join(dict.fromkeys(cause.field_path for cause in diagnose(exc).causes if cause.field_path))
+    changed = f"changes {fields}" if fields else "changes an immutable field"
+    refusal = recreate_refusal(spec)
+    if refusal is None:
+        return f"# {label}: would be deleted and created again, {changed}\n"
+    return f"# {label}: the apply would fail, {changed} ({refusal})\n"
+
+
 async def cluster_diff(
     objects: list[Manifest],
     *,
@@ -278,6 +292,8 @@ async def _diff_one(
     try:
         predicted = await ssa_apply(desired_obj, field_manager=field_manager, dry_run=True)
     except kr8s.ServerError as exc:
+        if classify(exc) is Disposition.RECREATE:
+            return _immutable_note(label, spec, exc)
         if not _is_missing_namespace_error(exc):
             raise
         # The server can't compute a merged/defaulted result against a

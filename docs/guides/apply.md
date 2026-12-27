@@ -18,7 +18,9 @@ object of the kind `Secret` it hides the values of `data` and `stringData`:
 [SOPS file](secrets.md#commit-an-encrypted-file) it shows one line, which says whether
 the object would be created or change. When no variable of an object with
 [`ekn.envSeed`](secrets.md#read-a-variable-at-apply-time) is set, `clusterdiff` does not
-compare the object, and one line names the variables.
+compare the object, and one line names the variables. When a change touches a field that
+cannot change, such as a Job's `spec.template`, one line names the field and says whether the
+apply would delete the object and create it again, or fail.
 
 `ekn clusterdiff --prune` also lists each object that
 [`ekn kubeapply --prune`](#delete-what-you-removed) would delete, with the same
