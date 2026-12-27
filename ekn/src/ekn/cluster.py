@@ -13,7 +13,7 @@ import structlog
 from kappy.apply import with_environment_label
 
 from ekn import clusterfence, kubeapply, kubeclient, seeds
-from ekn.clusterdiff import _object_label, cluster_diff, prune_text
+from ekn.clusterdiff import _object_label, cluster_diff, hidden_whole, prune_text
 from ekn.engine import ENVIRONMENT_LABEL, FIELD_MANAGER
 from ekn.errors import EknError
 from ekn.eval import evaluate_kubeapply_config
@@ -85,15 +85,14 @@ async def diff(  # noqa: PLR0913 -- each argument is one flag of `ekn clusterdif
 
     groups = [(group.field_manager, [obj for obj in group.objects if compared(obj)]) for group in cfg.groups]
     decrypted = [(manager, sources, [await maybe_decrypt(obj) for obj in sources]) for manager, sources in groups]
-    # An object that carried a `sops:` block holds a decrypted credential in
-    # some field. `cluster_diff` hides every value of such an object once it is
-    # not a Secret, keyed on the label computed from the decrypted object.
-    # nixidae/security#68.
+    # Asked of the encrypted source, because the decrypted object has no mark of
+    # what was encrypted. The label is the decrypted object's: `cluster_diff`
+    # sees only that one. nixidae/security#68.
     encrypted = frozenset(
         _object_label(plain)
         for _manager, sources, objects in decrypted
         for source, plain in zip(sources, objects, strict=True)
-        if isinstance(source.get("sops"), dict)
+        if hidden_whole(source)
     )
     api = await connect(cfg, unidentified_cluster=unidentified_cluster)
     changes = "".join(

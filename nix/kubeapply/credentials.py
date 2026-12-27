@@ -7,6 +7,10 @@
                    value (nixidae/security#61)
     diff SOPS      the same for a SOPS-encrypted object that is no Secret
                    (nixidae/security#68)
+    diff a note    the same for a SOPS-encrypted annotation of a Secret
+                   (nixidae/security#83)
+    misplaced      an apply and a diff refuse a seed in a ConfigMap, and
+                   print no value (nixidae/security#83)
     crash          an error no command catches, with the credentials
                    decrypted, prints none of them (nixidae/security#77)
 
@@ -27,6 +31,9 @@ from vivarium_runner import Machine, MachineError, Machines
 
 INSTANCE = "/root/credentials.nix"
 ENCRYPTED = "/root/encrypted.json"
+ENCRYPTED_NOTE = "/root/encrypted-note.json"
+# The same instance with a seeded ConfigMap, which no evaluation here refuses.
+MISPLACED = "/root/misplaced.nix"
 # The same instance with an object of a kind the cluster does not serve.
 BROKEN = "/root/broken.nix"
 UNSERVED = "/root/unserved.json"
@@ -47,26 +54,69 @@ async def ekn(cp: Machine, settings: dict[str, Any], command: str, variables: di
     return done.stdout
 
 
-async def encrypt(cp: Machine, settings: dict[str, Any], value: str) -> None:
-    """Write the ConfigMap that holds *value* where the instance reads it, SOPS-encrypted."""
-    manifest = {
-        "apiVersion": "v1",
-        "kind": "ConfigMap",
-        "metadata": {"name": "app", "namespace": settings["credentialsNamespace"]},
-        "data": {"config": value},
-    }
+async def encrypt_to(cp: Machine, path: str, manifest: dict[str, Any], field: str, value: str) -> None:
+    """Write *manifest* to *path* with each *field* SOPS-encrypted, and check that *value* is not readable."""
     await cp.files.write_text("/root/plain.json", json.dumps(manifest))
     await cp.succeed(
-        f"sops --encrypt --age $(age-keygen -y {AGE_KEY}) --encrypted-regex '^data$'"
-        f" --input-type json --output-type json /root/plain.json > {ENCRYPTED}"
+        f"sops --encrypt --age $(age-keygen -y {AGE_KEY}) --encrypted-regex '^{field}$'"
+        f" --input-type json --output-type json /root/plain.json > {path}"
     )
-    if value in await cp.files.read_text(ENCRYPTED):
-        raise MachineError(f"[{cp.name}] sops left the value readable in {ENCRYPTED}")
+    if value in await cp.files.read_text(path):
+        raise MachineError(f"[{cp.name}] sops left the value readable in {path}")
+
+
+async def encrypt(cp: Machine, settings: dict[str, Any], value: str) -> None:
+    """Write the ConfigMap that holds *value*, and the Secret with it in an annotation, where the instance reads them."""
+    namespace = settings["credentialsNamespace"]
+    config = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "app", "namespace": namespace},
+        "data": {"config": value},
+    }
+    await encrypt_to(cp, ENCRYPTED, config, "data", value)
+    noted = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": "noted", "namespace": namespace, "annotations": {"ekn.example.com/note": f"note-{value}"}},
+        "stringData": {"user": "ci"},
+    }
+    await encrypt_to(cp, ENCRYPTED_NOTE, noted, "annotations", value)
 
 
 def leaks(output: str, values: list[str]) -> list[str]:
     """The *values* that *output* holds, plain or in base64."""
     return [value for value in values if value in output or base64.b64encode(value.encode()).decode() in output]
+
+
+async def misplaced_seed(cp: Machine, settings: dict[str, Any], instance: str) -> list[str]:
+    """What is wrong with how a diff and an apply answer *instance* with a seeded ConfigMap added to it."""
+    variable, secret = settings["passwordVariable"], "misplaced-password"
+    manifest = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": "misplaced",
+            "namespace": settings["credentialsNamespace"],
+            "annotations": {"ekn.dev/env-0": variable},
+        },
+        "data": {"password": f"$ekn:env:{variable}"},
+    }
+    await cp.files.write_text("/root/misplaced.json", json.dumps(manifest))
+    added = "generated = c.kubernetes.generated ++ [ (builtins.fromJSON (builtins.readFile /root/misplaced.json)) ];"
+    await cp.files.write_text(MISPLACED, instance.replace("rawFiles = [", f"{added} rawFiles = ["))
+    found = []
+    for command in ("clusterdiff", "kubeapply"):
+        refused = await cp.execute(
+            f"{variable}={secret} SOPS_AGE_KEY_FILE={AGE_KEY} {settings['ekn']} {command} --file {MISPLACED}"
+            " --i-dont-know-which-cluster-this-is 2>&1",
+            timeout=APPLY_TIMEOUT,
+        )
+        print(f"[credentials] {command} with a seeded ConfigMap:\n{refused.stdout}", flush=True)
+        if refused.returncode == 0 or "ConfigMap/misplaced" not in refused.stdout:
+            found.append(f"{command} did not refuse a seeded ConfigMap by name")
+        found += [f"{command} prints the value of a seeded ConfigMap" for _ in leaks(refused.stdout, [secret])]
+    return found
 
 
 async def test(vms: Machines) -> None:
@@ -80,7 +130,8 @@ async def test(vms: Machines) -> None:
     await cp.succeed(f"age-keygen -o {AGE_KEY}")
     instance = (
         f"let c = builtins.fromJSON (builtins.readFile {settings['credentialsInstance']}); in"
-        f' {{ config = c // {{ kubernetes = c.kubernetes // {{ rawFiles = [ {{ path = "{ENCRYPTED}"; }} ]; }}; }}; }}'
+        f' {{ config = c // {{ kubernetes = c.kubernetes // {{ rawFiles = [ {{ path = "{ENCRYPTED}"; }}'
+        f' {{ path = "{ENCRYPTED_NOTE}"; }} ]; }}; }}; }}'
     )
     await cp.files.write_text(INSTANCE, instance)
     broken = instance.replace("rawFiles = [", f'rawFiles = [ {{ path = "{UNSERVED}"; }}')
@@ -118,11 +169,15 @@ async def test(vms: Machines) -> None:
     print(f"[credentials] clusterdiff:\n{diff}", flush=True)
     found += [
         f"the diff does not name the changed {label}"
-        for label in ("Secret/login", "ConfigMap/app")
+        for label in ("Secret/login", "ConfigMap/app", "Secret/noted")
         if label not in diff
     ]
     values = ["second-password", "third-password", "first-token", "first-config", "second-config"]
     found += [f"the diff prints {value}" for value in leaks(diff, values)]
+
+    found += await misplaced_seed(cp, settings, instance)
+    if (await stored())["password"] != "second-password":
+        found.append("the refused apply changed the Secret before it stopped")
 
     crashed = await cp.execute(
         f"{password}=fourth-password SOPS_AGE_KEY_FILE={AGE_KEY} {settings['ekn']} kubeapply --file {BROKEN}"

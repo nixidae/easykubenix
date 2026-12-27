@@ -45,6 +45,9 @@ _REDACTED_CHANGED = "<redacted: changed>"
 #: `type`, labels, annotations) is not a credential and diffs normally.
 _SECRET_SECTIONS = ("data", "stringData")
 
+#: How SOPS starts each value it encrypts.
+_SOPS_CIPHERTEXT = "ENC["
+
 _MISSING = object()
 
 
@@ -184,7 +187,7 @@ def _resolve_seeds(spec: Manifest, label: str) -> tuple[Manifest, frozenset[str]
 
 
 def _encrypted_note(label: str, kind: Any, live: Manifest | None, predicted: Manifest) -> str:
-    """A one-line note for a flagged non-Secret, or "" when an apply would not
+    """A one-line note for a flagged object, or "" when an apply would not
     change it.
 
     A SOPS-decrypted object holds a credential in some field, and which field
@@ -198,6 +201,32 @@ def _encrypted_note(label: str, kind: Any, live: Manifest | None, predicted: Man
     if live != predicted:
         return f"# {label}: SOPS-encrypted {kind_text}, would change (values hidden)\n"
     return ""
+
+
+def _has_ciphertext(value: JsonValue) -> bool:
+    if isinstance(value, str):
+        return value.startswith(_SOPS_CIPHERTEXT)
+    if isinstance(value, dict):
+        return any(_has_ciphertext(child) for child in value.values())
+    if isinstance(value, list):
+        return any(_has_ciphertext(child) for child in value)
+    return False
+
+
+def hidden_whole(source: Manifest) -> bool:
+    """Whether the diff must hide every value of *source*, an object as it was before decryption.
+
+    True for each SOPS-encrypted object, except a Secret whose encrypted
+    values are all in `data` and `stringData`: the diff blanks those two field
+    by field. An encrypted annotation of a Secret is outside them.
+    nixidae/security#68, nixidae/security#83.
+    """
+    if not isinstance(source.get("sops"), dict):
+        return False
+    if source.get("kind") != "Secret":
+        return True
+    # `sops` itself holds ciphertext always: the MAC of the document.
+    return any(_has_ciphertext(value) for key, value in source.items() if key not in (*_SECRET_SECTIONS, "sops"))
 
 
 def _immutable_note(label: str, spec: Manifest, exc: kr8s.ServerError) -> str:
@@ -232,11 +261,16 @@ async def cluster_diff(
     when its owner stops sending it, so under another name a volume that changes
     its type is refused for having two.
 
-    `encrypted` holds the labels of objects that were SOPS-decrypted. A Secret
-    is blanked field by field; any other flagged kind has every value hidden
-    behind a one-line note, because which field held the credential is not
-    knowable once the `sops:` marker is gone.
+    `encrypted` holds the labels of the objects that `hidden_whole` picks: each
+    has every value hidden behind a one-line note. Any other Secret is blanked
+    field by field.
+
+    Raises:
+        seeds.MisplacedReferenceError: a seeded object holds a reference
+            outside the `stringData` of a Secret, so its value would print.
     """
+    objects = list(objects)
+    seeds.refuse_misplaced(objects)
     chunks: list[str] = []
     for spec in sorted(objects, key=_object_label):
         if skip_crds and spec.get("kind") == "CustomResourceDefinition":
@@ -303,14 +337,14 @@ async def _diff_one(
         predicted = spec
     predicted_norm = _normalize(predicted)
 
+    if label in encrypted:
+        # Hide every value, note only whether an apply would change the object.
+        # nixidae/security#68.
+        return _encrypted_note(label, spec.get("kind"), live_norm, predicted_norm)
     # A Secret must never print its credentials, seeded or not: in CI stdout is
     # the job log. nixidae/security#61.
     if spec.get("kind") == "Secret":
         live_norm, predicted_norm = _redact_secret(live_norm, predicted_norm, unchanged=unchanged_fields)
-    elif label in encrypted:
-        # A decrypted non-Secret: hide every value, note only whether an apply
-        # would change it. nixidae/security#68.
-        return _encrypted_note(label, spec.get("kind"), live_norm, predicted_norm)
 
     live_yaml = "" if live_norm is None else _emit(live_norm)
     predicted_yaml = _emit(predicted_norm)
@@ -335,4 +369,4 @@ def prune_text(prunes: Iterable[Prunable]) -> str:
     )
 
 
-__all__ = ["cluster_diff", "prune_text"]
+__all__ = ["cluster_diff", "hidden_whole", "prune_text"]

@@ -16,7 +16,8 @@ crash can show the secrets that `ekn` holds in memory.
 ## Read a variable at apply time
 
 `ekn.envSeed` puts the name of an environment variable in a `Secret`. `ekn`
-fills in the value when it applies the object. Use it in no other kind:
+fills in the value when it applies the object. The reference goes in
+`stringData`. Any other field, or any other kind, is refused:
 
 ```{literalinclude} secrets.nix
 :language: nix

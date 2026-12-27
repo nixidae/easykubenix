@@ -84,6 +84,15 @@ class TestEnvSeed:
 
     @pytest.mark.parametrize(
         "attribute",
+        ["markingAConfigMapThrows", "markingAnAnnotationThrows", "markingEncodedDataThrows"],
+    )
+    async def test_a_reference_outside_string_data_is_rejected(self, attribute: str) -> None:
+        # nixidae/security#83
+        with pytest.raises(NixError, match=r"MISPLACED_VARIABLE is outside\s+`stringData'"):
+            await evaluate_file(NIX_TEST_FILE, attribute)
+
+    @pytest.mark.parametrize(
+        "attribute",
         ["emptyNameThrows", "leadingDigitThrows", "punctuationThrows"],
     )
     async def test_an_unusable_variable_name_is_rejected(self, attribute: str) -> None:

@@ -31,7 +31,8 @@ let
 
     Nix never reads the variable, so the secret does not reach the Nix store.
     The name has letters, digits and underscores, and does not start with a
-    digit. The object that holds the reference needs `ekn.envSeeded` around it.
+    digit. The object that holds the reference needs `ekn.envSeeded` around it,
+    and the reference goes in the `stringData` of a `Secret`.
   */
   envSeed =
     variable:
@@ -100,7 +101,8 @@ let
     and puts the values in.
 
     It adds one annotation for each variable: `ekn.dev/env-0`, `ekn.dev/env-1`
-    and so on. An object with no reference stops the evaluation.
+    and so on. An object with no reference stops the evaluation, and so does a
+    reference outside `stringData`.
 
     # Example
 
@@ -114,6 +116,7 @@ let
     object:
     let
       variables = envSeedVariables object;
+      misplaced = envSeedVariables (removeAttrs object [ "stringData" ]);
       annotations = lib.listToAttrs (
         lib.imap0 (index: variable: {
           name = "${annotationPrefix}${toString index}";
@@ -126,6 +129,12 @@ let
         ekn.envSeeded error: this object holds no ekn.envSeed reference, so
         there is nothing to seed. Drop the `envSeeded' wrapper, or add a
         reference with `ekn.envSeed "VARNAME"'.
+      ''
+    else if misplaced != [ ] then
+      throw ''
+        ekn.envSeeded error: a reference to ${lib.concatStringsSep ", " misplaced} is outside
+        `stringData'. `ekn' fills in the `stringData' of a Secret and no other
+        field: nothing else keeps the value secret.
       ''
     else
       lib.recursiveUpdate object { metadata.annotations = annotations; };

@@ -281,6 +281,34 @@ class TestResolve:
         assert "stringData.password" in message
         assert "ekn.envSeeded" in message
 
+    @pytest.mark.parametrize(
+        ("kind", "field"),
+        [("ConfigMap", "data"), ("ConfigMap", "stringData"), ("Secret", "data"), ("Secret", "spec")],
+    )
+    @pytest.mark.parametrize("supplied", [True, False])
+    async def test_a_reference_outside_a_secrets_string_data_aborts(
+        self, present: dict[str, Any], monkeypatch: pytest.MonkeyPatch, kind: str, field: str, supplied: bool
+    ) -> None:
+        # nixidae/security#83. Unset too: the apply would write the decoded
+        # live value where it does not belong.
+        if supplied:
+            monkeypatch.setenv("SOLID_TOKEN", "s3cret")
+        else:
+            monkeypatch.delenv("SOLID_TOKEN", raising=False)
+        obj: Manifest = {
+            "apiVersion": "v1",
+            "kind": kind,
+            "metadata": {"name": "app", "namespace": "argocd", "annotations": {"ekn.dev/env-0": "SOLID_TOKEN"}},
+            field: {"password": "$ekn:env:SOLID_TOKEN"},
+        }
+        with pytest.raises(seeds.MisplacedReferenceError) as caught:
+            await seeds.resolve([SEEDED, obj], api=NO_API)
+        message = str(caught.value)
+        assert f"argocd/{kind}/app" in message
+        assert f"{field}.password" in message
+        assert "repo-creds" not in message
+        assert "s3cret" not in message
+
     async def test_a_lookalike_outside_a_secret_is_a_literal(self, absent: None) -> None:
         lookalike: Manifest = {
             "apiVersion": "v1",

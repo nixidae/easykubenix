@@ -2,6 +2,13 @@
 
 Changes that need a change in your configuration.
 
+## `ekn.envSeed` works only in the `stringData` of a `Secret`
+
+A reference in another field or another kind stops the evaluation, the apply and
+the diff. Move the value to the `stringData` of a `Secret`, and read it from there.
+A reference in `data` moves to the same key of `stringData`, and its variable
+then holds the plain value, not base64.
+
 ## `pkgs.renderChart` takes no `deploymentUnit`
 
 Set the unit in a transformer:

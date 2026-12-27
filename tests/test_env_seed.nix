@@ -54,6 +54,18 @@ let
   nonStringThrows = lib.envSeed [ "NOT_A_STRING" ];
   variableOfNonSeedThrows = lib.envSeedVariable "just a string";
   markingWithoutAReferenceThrows = lib.envSeeded plainSecret;
+  markingAConfigMapThrows = lib.envSeeded {
+    kind = "ConfigMap";
+    data.password = lib.envSeed "MISPLACED_VARIABLE";
+  };
+  # One reference where it belongs does not excuse the other one.
+  markingAnAnnotationThrows = lib.envSeeded (
+    lib.recursiveUpdate secret { metadata.annotations.note = lib.envSeed "MISPLACED_VARIABLE"; }
+  );
+  markingEncodedDataThrows = lib.envSeeded {
+    kind = "Secret";
+    data.password = lib.envSeed "MISPLACED_VARIABLE";
+  };
 in
 {
   # The reference is a plain string. This is what keeps a rendered manifest
@@ -93,5 +105,8 @@ in
     nonStringThrows
     variableOfNonSeedThrows
     markingWithoutAReferenceThrows
+    markingAConfigMapThrows
+    markingAnAnnotationThrows
+    markingEncodedDataThrows
     ;
 }

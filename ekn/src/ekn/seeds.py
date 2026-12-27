@@ -223,6 +223,45 @@ def refuse_unwrapped(objects: Iterable[Manifest]) -> None:
         raise UnwrappedReferenceError(found)
 
 
+class MisplacedReferenceError(EknError):
+    """Seeded objects hold a reference outside the `stringData` of a Secret.
+
+    Only a Secret's values stay out of a diff, and an apply that leaves a
+    variable unset reads the live value back from a Secret's base64 `data`.
+    In any other field the first prints the value, and the second writes a
+    wrong one. nixidae/security#83.
+    """
+
+    def __init__(self, found: list[tuple[str, list[SeedReference]]]) -> None:
+        self.found = found
+        lines = ["These objects hold an `ekn.envSeed` reference outside the `stringData` of a Secret:", ""]
+        for identity, refs in found:
+            lines.append(f"  {identity}")
+            lines.extend(f"    {ref.field} = {REFERENCE_PREFIX}{ref.variable}" for ref in refs)
+        lines.append("")
+        lines.append("Put the value in the `stringData` of a Secret, and let the object read it from there.")
+        super().__init__("\n".join(lines))
+
+
+def misplaced(objects: Iterable[Manifest]) -> list[tuple[str, list[SeedReference]]]:
+    """Each seeded object with a reference outside a Secret's `stringData`, and those references."""
+    found: list[tuple[str, list[SeedReference]]] = []
+    for obj in objects:
+        if not is_seeded(obj):
+            continue
+        is_secret = obj.get("kind") == "Secret"
+        if refs := [ref for ref in references(obj) if not is_secret or ref.path[0] != "stringData"]:
+            namespace, kind, name = object_key(obj)
+            found.append((f"{namespace}/{kind}/{name}", refs))
+    return found
+
+
+def refuse_misplaced(objects: Iterable[Manifest]) -> None:
+    """Raise `MisplacedReferenceError` if `misplaced` finds any object."""
+    if found := misplaced(objects):
+        raise MisplacedReferenceError(found)
+
+
 def _set_at(obj: Manifest, path: tuple[str, ...], value: str) -> Manifest:
     """Return a copy of `obj` with `path` set to `value`.
 
@@ -406,6 +445,8 @@ async def resolve(objects: Iterable[Manifest], *, api: Api) -> SeedPlan:
     Raises:
         UnwrappedReferenceError: a Secret holds a reference without the
             annotations `ekn.envSeeded` writes.
+        MisplacedReferenceError: a seeded object holds a reference outside
+            the `stringData` of a Secret.
         MissingVariablesError: a seeded object is absent and its variables
             unset, so it cannot be created.
         UnresolvableSeedError: an update cannot preserve an unset sibling
@@ -413,6 +454,7 @@ async def resolve(objects: Iterable[Manifest], *, api: Api) -> SeedPlan:
     """
     objects = list(objects)
     refuse_unwrapped(objects)
+    refuse_misplaced(objects)
     planned: list[Manifest] = []
     actions: list[SeedAction] = []
     missing: list[tuple[SeedAction, list[str]]] = []
@@ -593,6 +635,7 @@ def report(actions: Iterable[SeedAction]) -> None:
 __all__ = [
     "ANNOTATION_PREFIX",
     "REFERENCE_PREFIX",
+    "MisplacedReferenceError",
     "MissingVariablesError",
     "SeedAction",
     "SeedPlan",
@@ -605,7 +648,9 @@ __all__ = [
     "inspect",
     "is_seeded",
     "is_supplied",
+    "misplaced",
     "references",
+    "refuse_misplaced",
     "refuse_unwrapped",
     "report",
     "resolve",

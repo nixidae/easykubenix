@@ -9,8 +9,8 @@ import kr8s
 import pytest
 from json_at import at
 
-from ekn import clusterdiff
-from ekn.clusterdiff import _normalize, cluster_diff
+from ekn import clusterdiff, seeds
+from ekn.clusterdiff import _normalize, cluster_diff, hidden_whole
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -572,6 +572,65 @@ class TestEncryptedNonSecret:
         result = await cluster_diff([spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset())
 
         assert "+  key: updated" in result
+
+
+class TestEncryptedSecretOutsideItsData:
+    """SOPS can encrypt an annotation of a Secret too. The diff blanks `data`
+    and `stringData` only, so such a Secret is hidden whole. nixidae/security#83.
+    """
+
+    @pytest.fixture(scope="class")
+    def anyio_backend(self) -> str:
+        return "asyncio"
+
+    @pytest.mark.parametrize(
+        ("source", "hidden"),
+        [
+            ({"kind": "Secret", "data": {"a": "ENC[x]"}, "sops": {"mac": "ENC[y]"}}, False),
+            ({"kind": "Secret", "stringData": {"a": "ENC[x]"}, "sops": {"mac": "ENC[y]"}}, False),
+            (
+                {"kind": "Secret", "metadata": {"annotations": {"a": "ENC[x]"}}, "sops": {"mac": "ENC[y]"}},
+                True,
+            ),
+            ({"kind": "Secret", "items": [{"a": "ENC[x]"}], "sops": {}}, True),
+            ({"kind": "ConfigMap", "data": {"a": "ENC[x]"}, "sops": {}}, True),
+            ({"kind": "ConfigMap", "data": {"a": "ENC[not sops]"}}, False),
+        ],
+    )
+    def test_which_objects_are_hidden_whole(self, source: Manifest, hidden: bool) -> None:
+        assert hidden_whole(source) is hidden
+
+    async def test_a_flagged_secret_prints_no_value_of_any_field(self) -> None:
+        spec = _secret("creds", data={"password": _b64("same-pw")}, annotations={"note": "zzz111"})
+        live = _secret("creds", data={"password": _b64("same-pw")}, annotations={"note": "yyy000"})
+        api = FakeApi(
+            {
+                ("GET", "secrets/creds"): live,
+                ("PATCH", "secrets/creds"): spec,
+            }
+        )
+
+        result = await cluster_diff(
+            [spec], api=api.as_api(), field_manager="ekn", encrypted=frozenset({"default/Secret/creds"})
+        )
+
+        assert result == "# default/Secret/creds: SOPS-encrypted Secret, would change (values hidden)\n"
+
+
+class TestMisplacedSeed:
+    async def test_a_seed_outside_a_secret_stops_the_diff(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # nixidae/security#83: the diff would print the value of the variable.
+        monkeypatch.setenv("EKN_DIFF_MISPLACED", "zzz111")
+        spec = _config_map("app", {"password": "$ekn:env:EKN_DIFF_MISPLACED"})
+        spec["metadata"]["annotations"] = {"ekn.dev/env-0": "EKN_DIFF_MISPLACED"}
+        api = FakeApi({})
+
+        with pytest.raises(seeds.MisplacedReferenceError) as caught:
+            await cluster_diff([spec], api=api.as_api(), field_manager="ekn")
+
+        assert "default/ConfigMap/app" in str(caught.value)
+        assert "zzz111" not in str(caught.value)
+        assert api.calls == []
 
 
 def _immutable(name: str) -> kr8s.ServerError:
