@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Final
 import structlog
 from kappy.apply import with_environment_label
 
-from ekn import clusterfence, kubeclient, seeds
-from ekn.clusterdiff import _object_label, cluster_diff
+from ekn import clusterfence, kubeapply, kubeclient, seeds
+from ekn.clusterdiff import _object_label, cluster_diff, prune_text
 from ekn.engine import ENVIRONMENT_LABEL, FIELD_MANAGER
 from ekn.errors import EknError
 from ekn.eval import evaluate_kubeapply_config
@@ -23,6 +23,7 @@ from ekn.sops import maybe_decrypt
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from kappy.apply import Manifest, Prunable
     from kr8s.asyncio import Api
 
     from ekn.eval import Instance, KubeApplyConfigResult
@@ -43,24 +44,46 @@ async def connect(cfg: KubeApplyConfigResult, *, unidentified_cluster: bool = Fa
     return api
 
 
-async def diff(
+@dataclass(frozen=True, slots=True)
+class Diff:
+    """What an apply would do to the cluster."""
+
+    changes: str
+    """A unified diff of the objects it sends. Empty: it changes none."""
+    prunes: tuple[Prunable, ...] = ()
+    """The objects its prune deletes. Empty when the caller did not ask."""
+
+    def text(self) -> str:
+        """The diff, then one line for each object that the prune deletes."""
+        return self.changes + prune_text(self.prunes)
+
+
+async def diff(  # noqa: PLR0913 -- each argument is one flag of `ekn clusterdiff` or `kubeapply`
     instance: Instance,
     *,
     targets: Sequence[str] = (),
     exclude: Sequence[str] = (),
+    prune: bool = False,
     skip_crds: bool = False,
     unidentified_cluster: bool = False,
-) -> str:
-    """A unified diff of what a server-side apply of *instance* would change on the cluster. Empty: nothing.
+) -> Diff:
+    """What a server-side apply of *instance* would change on the cluster.
 
     *targets* and *exclude* select units as `kubeapply` does. Each group is
-    asked about as the field manager that applies it.
+    asked about as the field manager that applies it. *prune* also answers
+    what `kubeapply` with its own *prune* would delete; *skip_crds* leaves no
+    CRD out of that, because deleting one deletes every object of its kind.
+
+    Raises `kubeapply.KubeApplyError` for a *prune* that `kubeapply` refuses.
     """
     cfg = await evaluate_kubeapply_config(instance, targets, exclude=exclude)
-    groups = [
-        (group.field_manager, [obj for obj in group.objects if not (skip_crds and obj.get("kind") == _CRD_KIND)])
-        for group in cfg.groups
-    ]
+    if prune:
+        kubeapply.refuse_unknown_prune_scope(cfg)
+
+    def compared(obj: Manifest) -> bool:
+        return not (skip_crds and obj.get("kind") == _CRD_KIND)
+
+    groups = [(group.field_manager, [obj for obj in group.objects if compared(obj)]) for group in cfg.groups]
     decrypted = [(manager, sources, [await maybe_decrypt(obj) for obj in sources]) for manager, sources in groups]
     # An object that carried a `sops:` block holds a decrypted credential in
     # some field. `cluster_diff` hides every value of such an object once it is
@@ -73,7 +96,7 @@ async def diff(
         if isinstance(source.get("sops"), dict)
     )
     api = await connect(cfg, unidentified_cluster=unidentified_cluster)
-    return "".join(
+    changes = "".join(
         [
             await cluster_diff(
                 # The apply stamps this label too.
@@ -86,6 +109,13 @@ async def diff(
             for manager, _sources, objects in decrypted
         ]
     )
+    if not prune:
+        return Diff(changes)
+    whole = [
+        [*objects, *(obj for obj in group.objects if not compared(obj))]
+        for group, (_manager, _sources, objects) in zip(cfg.groups, decrypted, strict=True)
+    ]
+    return Diff(changes, tuple(await kubeapply.would_prune(cfg, whole, api=api)))
 
 
 async def expected_seeds(
@@ -149,4 +179,4 @@ async def reclaim(
     return Reclaimed(objects=len(cfg.objects), changed=changed, manager=new)
 
 
-__all__ = ["ReclaimError", "Reclaimed", "connect", "diff", "expected_seeds", "reclaim"]
+__all__ = ["Diff", "ReclaimError", "Reclaimed", "connect", "diff", "expected_seeds", "reclaim"]

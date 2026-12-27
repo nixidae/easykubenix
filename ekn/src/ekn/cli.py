@@ -832,15 +832,18 @@ class ClusterDiff(UnitTargets, FencedCommand):
 
     cli_name = "clusterdiff"
 
+    prune: bool = opt(False, help="Also list the objects that `ekn kubeapply --prune` would delete.")
+
     skip_crds: bool = opt(
         False, help="Omit CustomResourceDefinitions from live lookups and server-side-apply dry runs."
     )
 
     async def run(self) -> None:
         try:
-            diff_output = await cluster.diff(
+            found = await cluster.diff(
                 self.instance,
                 targets=self.targets,
+                prune=self.prune,
                 skip_crds=self.skip_crds,
                 unidentified_cluster=self.i_dont_know_which_cluster_this_is,
             )
@@ -850,8 +853,8 @@ class ClusterDiff(UnitTargets, FencedCommand):
             _report_validation_error("kubeapply config", exc)
         except kr8s.ServerError as exc:
             _report_server_error("clusterdiff", exc)
-        if diff_output:
-            sys.stdout.write(diff_output)
+        if text := found.text():
+            sys.stdout.write(text)
         else:
             _log.info("no differences")
 

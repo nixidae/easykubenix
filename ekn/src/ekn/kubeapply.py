@@ -12,10 +12,11 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path as _Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import anyio
 import structlog
+from kappy.apply import KindNotServedError, api_object_key, build_object
 from kappy.converge import DEFAULT_CONCURRENCY, DEFAULT_SETTLE_SECONDS, DEFAULT_WAIT_SECONDS, object_key
 from kappy.directapply import report_failures
 from kappy.readiness import DEFAULT_READY_SECONDS
@@ -30,11 +31,12 @@ from ekn.sops import ensure_age_identities, maybe_decrypt
 from ekn.validation import load_manifest_objects, prepare_validation_objects
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterable, Mapping
+    from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
     from os import PathLike
 
     import kr8s.asyncio
-    from kappy.apply import ObjectKey
+    from kappy.apply import Manifest, ObjectKey, Prunable
+    from kr8s.asyncio.objects import APIObject
 
     from ekn.eval import ApplyGroup, KubeApplyConfigResult
 
@@ -117,6 +119,81 @@ class ConvergeOptions:
     allow_recreate: bool = False
 
 
+class PruneScope(TypedDict):
+    """Where a prune of one group looks, and whose objects it may delete."""
+
+    environment: str
+    unit: str | None
+    hand_applied: Collection[str]
+    declared_units: Collection[str] | None
+    prune_kinds: Mapping[str, str]
+    delivery_managers: Collection[str]
+
+
+def prune_scope(cfg: KubeApplyConfigResult, group: ApplyGroup) -> PruneScope:
+    """The prune scope of *group*, for both apply paths and for `would_prune`."""
+    return {
+        "environment": cfg.environment,
+        "unit": group.unit,
+        "hand_applied": cfg.spared_units,
+        "declared_units": cfg.declared_units,
+        # Every kind the configuration knows, so a prune finds the objects
+        # of a component removed from it. Without this the scan covers
+        # only kinds this apply still touches, which is precisely the set
+        # a removal empties.
+        "prune_kinds": cfg.api_mappings,
+        "delivery_managers": {*DELIVERY_MANAGERS, group.field_manager},
+    }
+
+
+def refuse_unknown_prune_scope(cfg: KubeApplyConfigResult) -> None:
+    """Raise when *cfg* cannot say which units a whole-instance prune must leave alone."""
+    if any(group.unit is None for group in cfg.groups) and cfg.hand_applied_units is None:
+        raise KubeApplyError(
+            "refusing a whole-instance --prune: this configuration does not offer "
+            "deployment.handAppliedUnits, so the units that must not be pruned are unknown.\n"
+            "That list is what keeps the prune away from a bootstrap unit's objects -- "
+            "ArgoCD, the CNI -- which carry the environment label but are never in a "
+            "whole-instance apply's desired set.\n"
+            "Update easykubenix, or apply a single unit with --target <name> --prune."
+        )
+
+
+async def would_prune(
+    cfg: KubeApplyConfigResult,
+    objects: Sequence[Sequence[Manifest]],
+    *,
+    api: kr8s.asyncio.Api,
+) -> list[Prunable]:
+    """What `apply_groups` with ``prune=True`` deletes, in its order. Deletes nothing.
+
+    *objects* holds the decrypted objects of each of *cfg*'s groups: all of
+    them, because one that is missing here reads as removed.
+    """
+    refuse_unknown_prune_scope(cfg)
+    found: list[Prunable] = []
+    # An object that moved between two units of one apply has the label of its
+    # new unit once that unit is applied, and is then in no later group's scope.
+    elsewhere: set[ObjectKey] = set()
+    for group, specs in zip(cfg.groups, objects, strict=True):
+        desired: dict[ObjectKey, type[APIObject]] = {}
+        for spec in specs:
+            try:
+                obj = await build_object(spec, api)
+            except KindNotServedError:
+                # The CRD comes with this apply, so no such object is live. A
+                # kind served in another version only is: keep its key.
+                elsewhere.add(object_key(spec))
+                continue
+            desired[api_object_key(obj)] = type(obj)
+        if group.prunable:
+            found += await prune_generation(
+                api, desired=desired, protect=elsewhere, dry_run=True, **prune_scope(cfg, group)
+            )
+        elsewhere |= desired.keys()
+    return found
+
+
 async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` takes, for the same apply
     group: ApplyGroup,
     objects: list[dict[str, Any]],
@@ -169,13 +246,8 @@ async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` 
             await prune_generation(
                 api,
                 desired=desired,
-                environment=cfg.environment,
-                unit=group.unit,
-                hand_applied=cfg.spared_units,
-                declared_units=cfg.declared_units,
-                prune_kinds=cfg.api_mappings,
                 protect=protect,
-                delivery_managers={*DELIVERY_MANAGERS, group.field_manager},
+                **prune_scope(cfg, group),
             )
 
 
@@ -263,16 +335,8 @@ async def apply_groups(  # noqa: PLR0913 -- each argument is one decision `ekn k
     Split out of `KubeApply.run` to keep that method under the complexity
     limit.
     """
-    whole_instance = any(group.unit is None for group in cfg.groups)
-    if prune and whole_instance and cfg.hand_applied_units is None:
-        raise KubeApplyError(
-            "refusing a whole-instance --prune: this configuration does not offer "
-            "deployment.handAppliedUnits, so the units that must not be pruned are unknown.\n"
-            "That list is what keeps the prune away from a bootstrap unit's objects -- "
-            "ArgoCD, the CNI -- which carry the environment label but are never in a "
-            "whole-instance apply's desired set.\n"
-            "Update easykubenix, or apply a single unit with --target <name> --prune."
-        )
+    if prune:
+        refuse_unknown_prune_scope(cfg)
 
     prepared: list[tuple[ApplyGroup, seeds.SeedPlan]] = []
     try:
@@ -509,17 +573,9 @@ async def _apply_prepared(  # noqa: PLR0913 -- the state `apply_groups` built, h
             await apply_and_prune(
                 objects,
                 api=api,
-                environment=cfg.environment,
-                unit=group.unit,
                 field_manager=group.field_manager,
                 resource_priority=cfg.resource_priority,
-                hand_applied=cfg.spared_units,
-                declared_units=cfg.declared_units,
-                # Every kind the configuration knows, so a prune finds the objects
-                # of a component removed from it. Without this the scan covers
-                # only kinds this apply still touches, which is precisely the set
-                # a removal empties.
-                prune_kinds=cfg.api_mappings,
+                **prune_scope(cfg, group),
                 # A dependency's objects are applied, not pruned: a `--prune`
                 # that deletes in a scope nobody asked about is a surprise. See
                 # `ApplyGroup.prunable`.

@@ -20,6 +20,11 @@ the object would be created or change. When no variable of an object with
 [`ekn.envSeed`](secrets.md#read-a-variable-at-apply-time) is set, `clusterdiff` does not
 compare the object, and one line names the variables.
 
+`ekn clusterdiff --prune` also lists each object that
+[`ekn kubeapply --prune`](#delete-what-you-removed) would delete, with the same
+`--target`. A deleted CRD or namespace also takes the objects in it. The list
+does not name those.
+
 ## Name the cluster
 
 `ekn.clusterUid` is the `uid` of the `kube-system` namespace. `ekn kubeapply`,
@@ -43,6 +48,7 @@ have the label and are not in the configuration.
 
 - The configuration has it.
 - Another object owns it (`ownerReferences`).
+- It has the annotation `kappy.dev/no-prune`.
 - Neither `ekn` nor the `fieldManager` of its unit ever applied it.
   Controllers copy labels from a Service or a Certificate to the objects that
   they make.

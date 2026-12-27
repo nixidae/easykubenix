@@ -13,10 +13,10 @@ from kappy.apply import build_object, ssa_apply
 from ekn import seeds
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from huggorm.jsonprimop import JsonValue
-    from kappy.apply import Manifest
+    from kappy.apply import Manifest, Prunable
     from kr8s.asyncio import Api  # kr8s.asyncio.api() returns this, not kr8s.Api
 
 # Fields the API server/controllers own, not us -- present on every live
@@ -310,4 +310,13 @@ async def _diff_one(
     return "".join(diff)
 
 
-__all__ = ["cluster_diff"]
+def prune_text(prunes: Iterable[Prunable]) -> str:
+    """One line for each object that a prune would delete."""
+    return "".join(
+        f"# {'/'.join(item.key)}: would be deleted, not in the configuration"
+        + (f" (unit {item.unit})\n" if item.unit else "\n")
+        for item in prunes
+    )
+
+
+__all__ = ["cluster_diff", "prune_text"]

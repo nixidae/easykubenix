@@ -231,7 +231,7 @@ class KubeApplyConfigResult(BaseModel):
     #: The units a whole-instance apply left out on request: their objects are
     #: not in `groups`, and a prune leaves them alone. See `spared_units`.
     excluded_units: list[str] = Field(default_factory=list)
-    #: `deployment.declaredUnits`, read only to warn. See `apply._prune`.
+    #: `deployment.declaredUnits`, read only to warn. See `kappy.apply._delete`.
     declared_units: list[str] | None = Field(default=None, alias="declaredUnits")
     #: `kubernetes.apiMappings` -- kind to apiVersion, so a prune scans kinds
     #: this apply no longer generates. See `apply_and_prune`'s `prune_kinds`.
