@@ -174,7 +174,7 @@ async def would_prune(
     found: list[Prunable] = []
     # An object that moved between two units of one apply has the label of its
     # new unit once that unit is applied, and is then in no later group's scope.
-    elsewhere: set[ObjectKey] = set()
+    elsewhere: set[tuple[str, ObjectKey]] = set()
     for group, specs in zip(cfg.groups, objects, strict=True):
         desired: dict[ObjectKey, type[APIObject]] = {}
         for spec in specs:
@@ -183,15 +183,18 @@ async def would_prune(
             except KindNotServedError:
                 # The CRD comes with this apply, so no such object is live. A
                 # kind served in another version only is: keep its key.
-                elsewhere.add(object_key(spec))
+                elsewhere.add((_api_group(str(spec.get("apiVersion"))), object_key(spec)))
                 continue
             desired[api_object_key(obj)] = type(obj)
         if group.prunable:
-            found += await prune_generation(
-                api, desired=desired, protect=elsewhere, dry_run=True, **prune_scope(cfg, group)
-            )
-        elsewhere |= desired.keys()
+            pruned = await prune_generation(api, desired=desired, dry_run=True, **prune_scope(cfg, group))
+            found += [item for item in pruned if (_api_group(item.cls.version), item.key) not in elsewhere]
+        elsewhere |= {(_api_group(cls.version), key) for key, cls in desired.items()}
     return found
+
+
+def _api_group(api_version: str) -> str:
+    return api_version.rpartition("/")[0]
 
 
 async def _converge_group(  # noqa: PLR0913 -- the same state `apply_and_prune` takes, for the same apply

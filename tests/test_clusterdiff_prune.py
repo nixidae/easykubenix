@@ -195,6 +195,27 @@ async def test_the_diff_lists_what_the_apply_prunes(
     assert await _applied(monkeypatch, cfg, api, converge=converge) == keys
 
 
+async def test_the_diff_lists_a_stale_object_of_another_group_than_an_applied_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unit `web` applies `example.com`'s Gadget of that name. The one of `example.org` is stale in `shop`."""
+    api = FakeApi(
+        resources=[_served("Gadget", "example.com/v1"), _served("Gadget", "example.org/v1")],
+        listed=[ObjectKey("ns", "Gadget", "one")],
+        labels={ENVIRONMENT_LABEL: "test", UNIT_LABEL: "shop"},
+        api_versions={"one": "example.org/v1"},
+    )
+    cfg = _config(
+        _group("web", _object("one", "web", kind="Gadget", api_version="example.com/v1")),
+        _group("shop"),
+        apiMappings={"Gadget": "example.com/v1"},
+    )
+
+    found = await _diff(monkeypatch, cfg, api, prune=True)
+
+    assert [(item.cls.version, item.key.name) for item in found.prunes] == [("example.org/v1", "one")]
+
+
 async def test_an_object_that_opts_out_of_prune_is_not_listed(monkeypatch: pytest.MonkeyPatch) -> None:
     bucket, stale = ObjectKey("ns", "PersistentVolumeClaim", "bucket"), DATABASE
     api = _cluster({key: LIVE[key] for key in (bucket, stale)})
