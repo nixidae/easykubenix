@@ -3,4 +3,5 @@ extend = "nix/shared/ruff-anyio.toml"
 [lint.isort]
 # `ekn` alone. `huggorm` and `libpynix` are ordinary declared dependencies
 # (ekn/pyproject.toml), so they sort with the third-party imports.
-known-first-party = ["ekn"]
+# `nixidae_names`: `nix/shared/nixidae_api.py` imports the file beside it.
+known-first-party = ["ekn", "nixidae_names"]
