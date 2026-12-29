@@ -224,7 +224,7 @@ class DeployOptions:
 
 async def deploy(
     instance: Instance,
-    options: DeployOptions = DeployOptions(),  # noqa: B008 -- frozen, so one shared default is safe
+    options: DeployOptions = DeployOptions(),
     *,
     repo: str = ".",
 ) -> None:

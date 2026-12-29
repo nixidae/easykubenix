@@ -34,7 +34,7 @@ class RenderOptions:
 
 async def render(
     instance: Instance,
-    options: RenderOptions = RenderOptions(),  # noqa: B008 -- frozen, so one shared default is safe
+    options: RenderOptions = RenderOptions(),
     *,
     violations: TextIO = sys.stderr,
 ) -> list[tuple[str, str]]:
